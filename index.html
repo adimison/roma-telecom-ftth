@@ -2716,6 +2716,27 @@ function popLightPortNum(portId){
   var m=String(portId||"").match(/:P(\d+)$/);
   return m?+m[1]:0;
 }
+/* Entradas de luz de UMA porta do DIO: para onde a luz dela vai.
+   Ligação direta (dioLinks[porta] = {cableId, fiber}, criada no
+   "Vincular Cabos" do DIO) vale para aquela porta; sem ela, vale a
+   regra padrão — porta N alimenta a fibra N de cada cabo vinculado
+   ao DIO (eq.cables). Entrada {bad:true} = vínculo que aponta para
+   cabo/fibra que não existe (a origem ignora; o painel Luz avisa). */
+function popLightDioEntries(popEl,dioEq,num){
+  var out=[];
+  var dl=dioEq.dioLinks&&dioEq.dioLinks[num];
+  if(dl){
+    var cb=cabs().find(function(x){return x.id===dl.cableId});
+    if(cb&&dl.fiber>=1&&dl.fiber<=(cb.fibers||0))out.push({key:"f:"+cb.id+":"+dl.fiber,cable:cb,fiber:dl.fiber,via:"dio",dioName:dioEq.name,dioPort:num,explicit:true});
+    else out.push({bad:true,cable:cb||null,fiber:dl.fiber,via:"dio",dioName:dioEq.name,dioPort:num,explicit:true});
+    return out;
+  }
+  (dioEq.cables||[]).forEach(function(cid){
+    var cb2=cabs().find(function(x){return x.id===cid});
+    if(cb2&&num>=1&&num<=(cb2.fibers||0))out.push({key:"f:"+cb2.id+":"+num,cable:cb2,fiber:num,via:"dio",dioName:dioEq.name,dioPort:num,explicit:false});
+  });
+  return out;
+}
 /* Origens de luz de UM pop: uma por (porta GPON ligada x fibra de
    cabo alcançada). Retorna [{pop,olt,portId,portLabel,portRef,power,
    entry:{key,cable,fiber,via,dioName,dioPort}}]. */
@@ -2734,9 +2755,8 @@ function popLightOrigins(popEl){
         var peerEq=(d.equips||[]).find(function(x){return x.id===parts[0]});
         if(peerEq&&peerEq.kind==="dio"){
           var num=popLightPortNum(peerId);
-          (peerEq.cables||[]).forEach(function(cid){
-            var cb=cabs().find(function(x){return x.id===cid});
-            if(cb&&num>=1&&num<=(cb.fibers||0))entries.push({key:"f:"+cb.id+":"+num,cable:cb,fiber:num,via:"dio",dioName:peerEq.name,dioPort:num});
+          popLightDioEntries(popEl,peerEq,num).forEach(function(en){
+            if(!en.bad)entries.push(en);
           });
         }
       }else{
@@ -2769,7 +2789,7 @@ function popLightKeyLabel(key){
 }
 function popLightOriginLabel(o){
   var s=o.pop.name+" · OLT "+o.olt.name+" "+o.portLabel+" ("+o.portRef+") · +"+edFmtDbm(o.power);
-  if(o.entry.via==="dio")return s+" → DIO "+o.entry.dioName+" P"+o.entry.dioPort+" → "+o.entry.cable.name+" fibra "+o.entry.fiber;
+  if(o.entry.via==="dio")return s+" → DIO "+o.entry.dioName+" P"+o.entry.dioPort+" → "+o.entry.cable.name+" fibra "+o.entry.fiber+(o.entry.explicit?" (ligação direta)":"");
   return s+" → "+o.entry.cable.name+" fibra "+o.entry.fiber+" (direto, sem DIO)";
 }
 /* Caixas e clientes SEM luz ligados por cabo (transitivamente) às
@@ -2951,10 +2971,13 @@ function popLightRenderLuz(){
         var peerEq=d.equips.find(function(x){return x.id===parts[0]});
         if(peerEq&&peerEq.kind==="dio"){
           var num=popLightPortNum(peerId);
-          var cbs=(peerEq.cables||[]).map(function(cid){return cabs().find(function(x){return x.id===cid})}).filter(Boolean);
-          if(!cbs.length){dest=esc(peerEq.name)+" P"+num+" → DIO sem cabo vinculado (use “Vincular Cabos” no DIO)";state='<span class="badge warn">sem cabo</span>'}
+          var ents=popLightDioEntries(popE,peerEq,num);
+          var good=ents.filter(function(e2){return !e2.bad});
+          var bad=ents.filter(function(e2){return e2.bad});
+          if(!good.length&&!bad.length){dest=esc(peerEq.name)+" P"+num+" → <b>DIO sem cabo vinculado</b> — a luz para no DIO e não entra no cabo. "+'<button class="btn small primary" data-ligar-dio="'+peerEq.id+'" data-dio-port="'+num+'">🔗 Ligar DIO ao cabo</button>';state='<span class="badge warn">sem cabo</span>'}
+          else if(!good.length){dest=esc(peerEq.name)+" P"+num+" → <b>vínculo inválido</b>: "+esc(bad[0].cable?bad[0].cable.name:"cabo apagado")+" fibra "+bad[0].fiber+" não existe. "+'<button class="btn small primary" data-ligar-dio="'+peerEq.id+'" data-dio-port="'+num+'">🔗 Corrigir vínculo</button>';state='<span class="badge warn">sem cabo</span>'}
           else{
-            dest=esc(peerEq.name)+" P"+num+" → "+cbs.map(function(cb){return esc(cb.name)+" fibra "+num+(num>(cb.fibers||0)?" (não existe — cabo de "+cb.fibers+"F)":"")}).join(", ");
+            dest=esc(peerEq.name)+" P"+num+" → "+good.map(function(en){return esc(en.cable.name)+" <b>fibra "+en.fiber+"</b>"+(en.explicit?" (ligação direta)":"")}).join(", ");
             state=eq.lightOn?'<span class="badge ok">💡 acesa</span>':'<span class="badge">luz desligada</span>';
           }
         }else{
@@ -2984,6 +3007,7 @@ function popLightRenderLuz(){
   wrap.querySelectorAll("[data-luz-toggle]").forEach(function(b){b.addEventListener("click",function(){var eq=popEqById(b.dataset.luzToggle);if(!eq)return;popLightEnsureOLT(eq);eq.lightOn=!eq.lightOn;popRender();toast(eq.lightOn?("Luz ligada: "+eq.name+" (salve para gravar)."):("Luz desligada: "+eq.name+" (salve para gravar)."))})});
   wrap.querySelectorAll("[data-luz-pw]").forEach(function(inp){inp.addEventListener("change",function(){var eq=popEqById(inp.dataset.luzPw);if(!eq)return;var v=parseFloat(inp.value);if(!isNaN(v)){popLightEnsureOLT(eq);eq.lightPower=v;popRender()}})});
   wrap.querySelectorAll("[data-luz-portpw]").forEach(function(inp){inp.addEventListener("change",function(){var parts=inp.dataset.luzPortpw.split(":");var eq=popEqById(parts[0]);if(!eq)return;popLightEnsureOLT(eq);var pid=parts.slice(1).join(":");var v=inp.value.trim();if(v===""||isNaN(parseFloat(v)))delete eq.lightPortPower[pid];else eq.lightPortPower[pid]=parseFloat(v);popRender()})});
+  wrap.querySelectorAll("[data-ligar-dio]").forEach(function(b){b.addEventListener("click",function(){var eq=popEqById(b.dataset.ligarDio);if(!eq)return;popLinkModal(eq,+b.dataset.dioPort||null)})});
 }
 
 function edFusSelSources(){
@@ -3586,6 +3610,7 @@ function ensurePop(e){
       if(!eq.perTray)eq.perTray=12;
       if(!eq.u)eq.u=1;
       if(!eq.model)eq.model="Configuração Personalizada";
+      if(!eq.dioLinks||typeof eq.dioLinks!=="object")eq.dioLinks={};
     }
     if(eq.kind==="ativo"){
       if(eq.rj45==null)eq.rj45=0;
@@ -3769,6 +3794,10 @@ function popCardHTML(eq){
       });
     }
     if(eq.kind==="dio"){
+      var dlKeys=Object.keys(eq.dioLinks||{});
+      var dlTxt=dlKeys.sort(function(a,b){return a-b}).map(function(n){var dl=eq.dioLinks[n];var cb=cabs().find(function(x){return x.id===dl.cableId});return "P"+n+"→"+(cb?esc(cb.name):"?")+" fibra "+dl.fiber}).join(" · ");
+      var cbTxt=(eq.cables||[]).map(function(cid){var cb2=cabs().find(function(x){return x.id===cid});return cb2?esc(cb2.name):null}).filter(Boolean).join(", ");
+      h+='<div class="note" style="margin:6px 0 0">'+(dlTxt?("🔗 "+dlTxt):(cbTxt?("🔗 Cabos: "+cbTxt+" (porta N → fibra N)"):"🔗 Nenhum cabo vinculado — use “Vincular Cabos”"))+"</div>";
       h+='<div class="pcard-tools"><button data-act="seq">'+(eq.seqView?"Mudar para visualização em grade":"Mudar para visualização sequencial")+'</button><button data-act="cabos">Vincular Cabos</button><button data-act="fusoes">Gerenciar Fusões</button></div>';
     }
     h+="</div>";
@@ -3846,18 +3875,134 @@ function popEquipModal(eqid){
   document.getElementById("eqOk").addEventListener("click",function(){eq.name=val("eq_name")||eq.name;closePopModal();popRender();toast("Nome atualizado (salve para gravar).")});
   document.getElementById("eqDel").addEventListener("click",function(){closePopModal();popDeleteEquip(eqid)});
 }
-function popLinkModal(eq){
+function popLinkModal(eq,focusPort){
   var list=cabs();
   eq.cables=eq.cables||[];
-  popModal("Vincular Cabos — "+eq.name,"",
-   list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(c.name)+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda.</p>',
+  if(!eq.dioLinks||typeof eq.dioLinks!=="object")eq.dioLinks={};
+  /* ---- OLT (ou outro): vínculo direto equipamento -> cabo ---- */
+  if(eq.kind!=="dio"){
+    popModal("Vincular Cabos — "+eq.name,"",
+     list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(c.name)+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda.</p>',
+     '<span class="sp"></span><button class="btn" id="lkClose">Fechar</button>');
+    document.getElementById("lkClose").addEventListener("click",function(){closePopModal();popRender()});
+    document.querySelectorAll("[data-linkcab]").forEach(function(b){b.addEventListener("click",function(){
+      var i=eq.cables.indexOf(b.dataset.linkcab);
+      if(i>=0)eq.cables.splice(i,1);else eq.cables.push(b.dataset.linkcab);
+      popLinkModal(eq);toast("Vínculo atualizado (salve para gravar).");
+    })});
+    return;
+  }
+  /* ---- DIO: porta -> fibra do cabo ----
+     Regra padrão: porta N alimenta a fibra N de cada cabo vinculado.
+     Ligação direta (dioLinks[porta] = {cableId, fiber}) vale para
+     aquela porta quando a fibra não é a mesma da porta. */
+  var ports=popPortsOf(eq);
+  function patchPeer(num){
+    var p=popPatchOf(eq.id+":P"+num);
+    if(!p)return null;
+    var peerId=p.a===eq.id+":P"+num?p.b:p.a;
+    var inf=popPortInfo(peerId);
+    return inf?(inf.eq.name+" "+inf.port.label):null;
+  }
+  function cableOptions(selId){
+    return list.map(function(c){return '<option value="'+c.id+'"'+(c.id===selId?" selected":"")+'>'+esc(c.name)+" · "+(c.fibers||0)+"F</option>"}).join("");
+  }
+  function fiberOptions(cb,fib){
+    var n=(cb&&cb.fibers)||1,out="";
+    for(var f=1;f<=n;f++)out+='<option value="'+f+'"'+(f===fib?" selected":"")+'>fibra '+f+"</option>";
+    return out;
+  }
+  function rowHTML(num){
+    var dl=eq.dioLinks[num];
+    var peer=patchPeer(num);
+    var cur=popLightDioEntries(popE,eq,num).filter(function(e2){return !e2.bad});
+    var selCab=dl?dl.cableId:((eq.cables[0])||(list[0]&&list[0].id)||"");
+    var selCb=list.find(function(c){return c.id===selCab});
+    var selFib=dl?dl.fiber:num;
+    var st;
+    if(dl)st='<span class="badge ok">ligado: '+esc(selCb?selCb.name:"?")+" fibra "+dl.fiber+"</span>";
+    else if(cur.length)st='<span class="badge">regra padrão: porta '+num+" → fibra "+num+" de "+cur.map(function(e2){return esc(e2.cable.name)}).join(", ")+"</span>";
+    else st='<span class="badge warn">sem cabo</span>';
+    return '<div class="chkrow" data-diorow="'+num+'" style="flex-wrap:wrap;gap:6px"><span><b>P'+num+"</b>"+(peer?(" ← "+esc(peer)):"")+"</span>"+st+'<span style="flex:1"></span>'+
+      '<select data-diocab="'+num+'" style="max-width:190px">'+cableOptions(selCab)+"</select>"+
+      '<select data-diofib="'+num+'" style="width:96px">'+fiberOptions(selCb,selFib)+"</select>"+
+      '<button data-diolink="'+num+'">'+(dl?"Atualizar vínculo":"Vincular")+"</button>"+
+      (dl?'<button data-diodrop="'+num+'">Remover vínculo direto</button>':"")+"</div>";
+  }
+  var shown={};
+  ports.forEach(function(p){
+    var n=popLightPortNum(p.id);
+    if(eq.dioLinks[n]||popPatchOf(p.id))shown[n]=1;
+  });
+  var rows=Object.keys(shown).sort(function(a,b){return a-b}).map(function(n){return rowHTML(+n)}).join("");
+  var rest=ports.filter(function(p){return !shown[popLightPortNum(p.id)]});
+  var addRow="";
+  if(rest.length&&list.length){
+    var firstCab=list[0];
+    addRow='<div class="chkrow" style="flex-wrap:wrap;gap:6px"><span>Outra porta:</span><select id="dioAddPort" style="width:90px">'+rest.map(function(p){return '<option value="'+popLightPortNum(p.id)+'">P'+popLightPortNum(p.id)+"</option>"}).join("")+"</select>"+
+      '<select id="dioAddCab" style="max-width:190px">'+cableOptions(firstCab.id)+"</select>"+
+      '<select id="dioAddFib" style="width:96px">'+fiberOptions(firstCab,1)+"</select>"+
+      '<span style="flex:1"></span><button id="dioAddBtn">Vincular</button></div>';
+  }
+  popModal("Vincular Cabos — "+eq.name,"DIO → cabo: a luz da OLT sai pela porta do DIO e entra na fibra do cabo.",
+   '<p class="note" style="margin-top:0">Regra padrão: a porta N do DIO alimenta a <b>fibra N</b> de cada cabo vinculado abaixo. Quando a fibra não é a mesma da porta, faça a <b>ligação direta</b> porta → fibra. A luz passa a fluir na hora (salve o POP para gravar).</p>'+
+   "<h4 style='margin:10px 0 6px'>Cabos vinculados ao DIO (regra padrão)</h4>"+
+   (list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(c.name)+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda — lance um cabo do POP até a CTO no mapa.</p>')+
+   "<h4 style='margin:14px 0 6px'>Ligação direta porta → fibra</h4>"+
+   (rows||'<p class="note">Nenhuma porta com manobra ainda — faça a manobra OLT → DIO na aba Manobra e volte aqui.</p>')+
+   addRow,
    '<span class="sp"></span><button class="btn" id="lkClose">Fechar</button>');
-  document.getElementById("lkClose").addEventListener("click",closePopModal);
+  document.getElementById("lkClose").addEventListener("click",function(){closePopModal();popRender()});
   document.querySelectorAll("[data-linkcab]").forEach(function(b){b.addEventListener("click",function(){
     var i=eq.cables.indexOf(b.dataset.linkcab);
     if(i>=0)eq.cables.splice(i,1);else eq.cables.push(b.dataset.linkcab);
-    popLinkModal(eq);toast("Vínculo atualizado (salve para gravar).");
+    popLinkModal(eq,focusPort);toast("Vínculo atualizado (salve para gravar).");
   })});
+  function refillFib(port){
+    var cs=document.querySelector('[data-diocab="'+port+'"]');
+    var fs=document.querySelector('[data-diofib="'+port+'"]');
+    if(!cs||!fs)return;
+    var cb=list.find(function(c){return c.id===cs.value});
+    var keep=+fs.value||1;
+    fs.innerHTML=fiberOptions(cb,keep);
+  }
+  document.querySelectorAll("[data-diocab]").forEach(function(sel){sel.addEventListener("change",function(){refillFib(+sel.dataset.diocab)})});
+  document.querySelectorAll("[data-diolink]").forEach(function(b){b.addEventListener("click",function(){
+    var port=+b.dataset.diolink;
+    var cs=document.querySelector('[data-diocab="'+port+'"]');
+    var fs=document.querySelector('[data-diofib="'+port+'"]');
+    if(!cs||!fs||!cs.value){toast("Escolha um cabo.");return}
+    eq.dioLinks[port]={cableId:cs.value,fiber:+fs.value||1};
+    if(eq.cables.indexOf(cs.value)<0)eq.cables.push(cs.value);
+    popLinkModal(eq,port);
+    toast("DIO P"+port+" ligado a "+(list.find(function(c){return c.id===cs.value})||{}).name+" fibra "+(+fs.value||1)+" — a luz já flui (salve para gravar).");
+  })});
+  document.querySelectorAll("[data-diodrop]").forEach(function(b){b.addEventListener("click",function(){
+    var port=+b.dataset.diodrop;
+    delete eq.dioLinks[port];
+    popLinkModal(eq,port);
+    toast("Vínculo direto da porta P"+port+" removido — volta a valer a regra padrão (salve para gravar).");
+  })});
+  var addCab=document.getElementById("dioAddCab");
+  if(addCab)addCab.addEventListener("change",function(){
+    var fs=document.getElementById("dioAddFib");
+    var cb=list.find(function(c){return c.id===addCab.value});
+    if(fs)fs.innerHTML=fiberOptions(cb,1);
+  });
+  var addBtn=document.getElementById("dioAddBtn");
+  if(addBtn)addBtn.addEventListener("click",function(){
+    var ps=document.getElementById("dioAddPort"),cs=document.getElementById("dioAddCab"),fs=document.getElementById("dioAddFib");
+    if(!ps||!cs||!fs||!cs.value){toast("Escolha porta, cabo e fibra.");return}
+    var port=+ps.value;
+    eq.dioLinks[port]={cableId:cs.value,fiber:+fs.value||1};
+    if(eq.cables.indexOf(cs.value)<0)eq.cables.push(cs.value);
+    popLinkModal(eq,port);
+    toast("DIO P"+port+" ligado a "+(list.find(function(c){return c.id===cs.value})||{}).name+" fibra "+(+fs.value||1)+" — a luz já flui (salve para gravar).");
+  });
+  if(focusPort){
+    var row=document.querySelector('[data-diorow="'+focusPort+'"]');
+    if(row){row.style.outline="2px solid #2563eb";row.style.borderRadius="8px";if(row.scrollIntoView)row.scrollIntoView({block:"nearest"})}
+  }
 }
 function popFusionsModal(eq){
   var mine=popE.popData.patches.filter(function(p){return p.a.indexOf(eq.id)===0||p.b.indexOf(eq.id)===0});
