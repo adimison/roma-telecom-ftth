@@ -707,12 +707,13 @@ function cableLinksText(c){
 
 /* ============ MAPA — Esri World Street Map (rua) + Esri World Imagery (satélite); CARTO só como último fallback ============ */
 var CENTER=[-2.2448,-49.4955];
-var map=L.map("map",{zoomControl:false}).setView(CENTER,15);
+var map=L.map("map",{zoomControl:false,maxZoom:19}).setView(CENTER,15);
 L.control.zoom({position:"bottomright"}).addTo(map);
 var tileErrors=0,tileFallbackDone=false;
 var streetLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri — Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012"});
 var streetFallback=L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{subdomains:"abcd",maxZoom:20,attribution:"&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors &copy; <a href='https://carto.com/attributions'>CARTO</a>"});
-var satLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics"});
+/* CORREÇÃO ZOOM: o Esri World Imagery NÃO tem tiles z18/z19 em Cametá — devolve um placeholder cinza "Map data not yet available" (2.521 bytes, HTTP 200, sem tileerror). maxNativeZoom:17 faz o Leaflet ampliar o tile z17 em zoom 18/19 em vez de pedir o tile inexistente. O mapa de ruas tem z18/z19 reais, por isso não precisa do limite. */
+var satLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,maxNativeZoom:17,attribution:"Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics"});
 function watchTiles(layer,isStreet){
   layer.on("tileerror",function(){
     tileErrors++;
@@ -1584,8 +1585,8 @@ createElement=function(type,lat,lng){
   }
 };
 /* ---- bases de mapa: Mapa / Mapa escuro / Satélite / Híbrido ---- */
-var hybridLabels=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri"});
-var reliefLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",{maxZoom:16,opacity:.5,attribution:"Esri World Hillshade"});
+var hybridLabels=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,maxNativeZoom:17,attribution:"Tiles &copy; Esri"});
+var reliefLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",{maxZoom:16,maxNativeZoom:16,opacity:.5,attribution:"Esri World Hillshade"});
 setBasemap=function(mode){
   baseMode=mode;tileErrors=0;
   [streetLayer,streetFallback,satLayer,hybridLabels].forEach(function(l){if(map.hasLayer(l))map.removeLayer(l)});
@@ -4079,6 +4080,10 @@ applyOrg();
 .cl-tokenrow{display:flex;gap:6px}
 .cl-tokenrow input{flex:1;min-width:0;width:auto}
 .cl-tokenrow .btn{flex:0 0 auto}
+.auth-err{color:#b91c1c!important;font-weight:800!important;font-size:15px!important;line-height:1.4}
+.auth-ok{color:#166534;font-weight:700;font-size:13.5px}
+#au_notfound{display:none;background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;padding:10px 12px;margin:10px 0;text-align:center}
+#au_notfound p{margin:0 0 8px}
 </style>
 <div id="welcome" role="dialog" aria-label="Entrar ou criar conta">
  <div class="wl-card">
@@ -4093,7 +4098,16 @@ applyOrg();
    <div class="f"><label>E-mail</label><input id="au_li_email" type="email" placeholder="voce@exemplo.com" autocomplete="email"></div>
    <div class="f"><label>Senha</label><input id="au_li_pass" type="password" placeholder="Sua senha" autocomplete="current-password"></div>
    <p class="note" id="au_li_msg" style="text-align:center;min-height:18px"></p>
-   <button class="btn primary block" id="au_login" type="button">Entrar no sistema</button>
+    <div id="au_notfound">
+      <p style="color:#b91c1c;font-weight:800">Essa conta não existe neste aparelho.</p>
+      <p class="note">Ela pode ter sido criada no computador ou no celular. Baixe as contas da nuvem ou crie a conta aqui.</p>
+      <button class="btn small" id="au_dl2" type="button">Baixar contas da nuvem</button>
+      <button class="btn small" id="au_create_here" type="button">Criar conta aqui</button>
+    </div>
+    <button class="btn primary block" id="au_login" type="button">Entrar no sistema</button>
+    <button class="btn small" id="au_download" type="button" style="display:none;margin:10px auto 0">Baixar contas da nuvem</button>
+    <p class="note" id="au_local_count" style="text-align:center;margin:8px 0 0"></p>
+    <p class="note" id="au_cloud_status" style="text-align:center;margin:4px 0 0"></p>
   </div>
   <div id="au_up" style="display:none">
    <div class="f"><label>Nome</label><input id="au_up_name" placeholder="Seu nome" autocomplete="name"></div>
@@ -4106,6 +4120,7 @@ applyOrg();
   </div>
   <p class="note" style="text-align:center;margin:12px 0 0">A nuvem (GitHub) é configurada depois, dentro do sistema, em <b>Configurações → Nuvem (GitHub)</b>. Sem nuvem, os dados ficam só neste aparelho.</p>
   <p class="note" style="text-align:center;margin:6px 0 0">Sua senha é guardada como código (hash SHA-256), nunca em texto claro.</p>
+  <p class="note" style="text-align:center;margin:6px 0 0">Atenção: esta conta é só deste site. Ela é diferente da conta do outro aplicativo (o Space Roma Telecom FTTH) — se você criou a conta lá, crie aqui também, com o mesmo e-mail e senha se quiser.</p>
  </div>
 </div>
 <button id="cloudPill" type="button" aria-label="Status da nuvem — abrir Configurações"><span class="dot"></span><span id="cloudPillTxt">Nuvem</span></button>
@@ -4171,6 +4186,17 @@ function authSetSession(email){try{localStorage.setItem(SESSION_KEY,authNormEmai
 function authClearSession(){try{localStorage.removeItem(SESSION_KEY)}catch(e){}}
 function authCurrent(){var em=authSessionEmail();return em?authFind(em):null}
 function authLoggedIn(){return !!authCurrent()}
+function authShowError(id,msg){var m=document.getElementById(id);if(m){m.textContent=msg;m.classList.add("auth-err")}if(typeof toast==="function")toast(msg)}
+function authClearError(id){var m=document.getElementById(id);if(m){m.textContent="";m.classList.remove("auth-err")}}
+function refreshAuthUI(){
+  var c=document.getElementById("au_local_count");
+  if(c){var a=authAccounts();c.textContent=a.length?("Contas neste aparelho: "+a.length+" \u2014 "+a.map(function(x){return x.email}).join(", ")):"Nenhuma conta neste aparelho ainda."}
+  var cs=document.getElementById("au_cloud_status");
+  if(cs){var hasT=!!(window.ftthHasCloudToken&&window.ftthHasCloudToken());cs.textContent=hasT?"Nuvem configurada \u2014 a conta criada aqui chega ao outro aparelho.":"Conta salva s\u00f3 neste aparelho \u2014 configure a nuvem em Configura\u00e7\u00f5es \u2192 Nuvem (GitHub) para usar a mesma conta no celular."}
+  var dl=document.getElementById("au_download");
+  if(dl)dl.style.display=(window.ftthHasCloudToken&&window.ftthHasCloudToken())?"block":"none";
+}
+window.refreshAuthUI=refreshAuthUI;
 function mergeAccounts(cloud,local){
   var out=[],seen={};
   (cloud||[]).forEach(function(a){if(a&&a.email){var k=authNormEmail(a.email);if(!seen[k]){seen[k]=1;out.push(a)}}});
@@ -4187,6 +4213,10 @@ function authCreate(name,email,pass){
   authAccounts().push(acc);
   authSetSession(email);
   save();
+  /* Envio imediato: não esperar o debounce de 2,5s nem uma próxima edição.
+     Se a nuvem ainda estiver baixando, o envio fica marcado e sai assim que ela ficar pronta. */
+  if(window.ftthCloudPushNow)window.ftthCloudPushNow();
+  if(window.refreshAuthUI)window.refreshAuthUI();
   return {ok:true,acc:acc};
 }
 function authLogin(email,pass){
@@ -4219,14 +4249,20 @@ function showLogin(){
     keep.textContent=hasData?"Você já tem projetos e dados neste aparelho — eles serão mantidos e vinculados à sua conta.":"";
   }
   authSetTab(authAccounts().length?"in":"up");
-  var m1=document.getElementById("au_li_msg");if(m1)m1.textContent="";
-  var m2=document.getElementById("au_up_msg");if(m2)m2.textContent="";
+  var m1=document.getElementById("au_li_msg");if(m1){m1.textContent="";m1.classList.remove("auth-err")};
+  var m2=document.getElementById("au_up_msg");if(m2){m2.textContent="";m2.classList.remove("auth-err")};
   renderAuthBox();
+  if(window.refreshAuthUI)window.refreshAuthUI();
+  var nf0=document.getElementById("au_notfound");if(nf0)nf0.style.display="none";
+  /* Se houver token, as contas da nuvem podem incluir uma conta criada no
+     outro aparelho: baixa e junta antes de o usuário tentar entrar. */
+  if(window.ftthCloudDownload)window.ftthCloudDownload().then(function(){if(window.refreshAuthUI)window.refreshAuthUI();if(authLoggedIn())hideLogin()}).catch(function(){});
   w.style.display="block";
 }
 function hideLogin(){var w=document.getElementById("welcome");if(w)w.style.display="none";renderAuthBox()}
 function authLogout(){authClearSession();showLogin();toast("Você saiu. Entre novamente para usar o sistema.")}
 window.authAfterCloud=function(){
+  if(window.refreshAuthUI)window.refreshAuthUI();
   if(authLoggedIn())hideLogin();
 };
 function authBind(){
@@ -4236,21 +4272,56 @@ function authBind(){
   var bL=document.getElementById("au_login");
   if(bL)bL.addEventListener("click",function(){
     var em=val("au_li_email"),pw=document.getElementById("au_li_pass").value;
-    var r=authLogin(em,pw);
-    var m=document.getElementById("au_li_msg");
-    if(!r.ok){if(m)m.textContent=r.msg;return}
-    hideLogin();toast("Bem-vindo(a), "+r.acc.name+"!");
+    function doLogin(){
+      var r=authLogin(em,pw);
+      if(!r.ok){
+        authShowError("au_li_msg",r.msg);
+        var nf=document.getElementById("au_notfound");
+        if(nf&&/n\u00e3o encontrada|n\u00e3o existe/i.test(r.msg))nf.style.display="block";
+        if(window.refreshAuthUI)window.refreshAuthUI();
+        return;
+      }
+      authClearError("au_li_msg");
+      var nfOk=document.getElementById("au_notfound");if(nfOk)nfOk.style.display="none";
+      hideLogin();toast("Bem-vindo(a), "+r.acc.name+"!");
+    }
+    /* Com token, a conta pode existir na nuvem mas ainda não neste aparelho:
+       baixa e junta as contas da nuvem ANTES de validar o login. */
+    if(window.ftthHasCloudToken&&window.ftthHasCloudToken()&&window.ftthCloudDownload){
+      var m=document.getElementById("au_li_msg");
+      if(m){m.textContent="Baixando as contas da nuvem\u2026";m.classList.remove("auth-err")}
+      window.ftthCloudDownload().then(function(res){
+        if(window.refreshAuthUI)window.refreshAuthUI();
+        if(res&&res.added)toast(res.added+" conta(s) baixada(s) da nuvem.");
+        doLogin();
+      }).catch(function(){doLogin()});
+    }else doLogin();
   });
   var bC=document.getElementById("au_create");
   if(bC)bC.addEventListener("click",function(){
     var nm=val("au_up_name"),em=val("au_up_email");
     var p1=document.getElementById("au_up_pass").value,p2=document.getElementById("au_up_pass2").value;
     var m=document.getElementById("au_up_msg");
-    if(p1!==p2){if(m)m.textContent="As senhas não são iguais.";return}
+    if(p1!==p2){authShowError("au_up_msg","As senhas não são iguais.");return}
     var r=authCreate(nm,em,p1);
-    if(!r.ok){if(m)m.textContent=r.msg;return}
-    hideLogin();toast("Conta criada. Bem-vindo(a), "+r.acc.name+"! Seus projetos e dados foram mantidos.");
+    if(!r.ok){authShowError("au_up_msg",r.msg);return}
+    authClearError("au_up_msg");
+    hideLogin();toast((window.ftthHasCloudToken&&window.ftthHasCloudToken())?"Conta criada e enviada para a nuvem. Bem-vindo(a), "+r.acc.name+"!":"Conta criada só neste aparelho. Bem-vindo(a), "+r.acc.name+"! Configure a nuvem em Configurações → Nuvem para usar no celular.");
   });
+  function dlAccounts(){
+    if(!window.ftthCloudDownload){toast("Configure a nuvem primeiro em Configurações → Nuvem (GitHub).");return}
+    var m=document.getElementById("au_li_msg");if(m){m.textContent="Baixando as contas da nuvem…";m.classList.remove("auth-err")}
+    window.ftthCloudDownload().then(function(res){
+      if(window.refreshAuthUI)window.refreshAuthUI();
+      if(m)m.textContent="";
+      var nfD=document.getElementById("au_notfound");if(nfD)nfD.style.display="none";
+      toast(res&&res.added?res.added+" conta(s) baixada(s) da nuvem. Agora tente entrar.":"Nenhuma conta nova na nuvem.");
+      if(authLoggedIn())hideLogin();
+    }).catch(function(err){authShowError("au_li_msg",(err&&err.message)||"Não foi possível baixar as contas da nuvem.")});
+  }
+  var d1=document.getElementById("au_download");if(d1)d1.addEventListener("click",dlAccounts);
+  var d2=document.getElementById("au_dl2");if(d2)d2.addEventListener("click",dlAccounts);
+  var ch=document.getElementById("au_create_here");if(ch)ch.addEventListener("click",function(){authSetTab("up");var nf=document.getElementById("au_notfound");if(nf)nf.style.display="none";var e2=document.getElementById("au_up_email"),e1=document.getElementById("au_li_email");if(e2&&e1)e2.value=e1.value});
   function enterTo(btnId,ids){ids.forEach(function(id){var el=document.getElementById(id);if(el)el.addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();var b=document.getElementById(btnId);if(b)b.click()}})})}
   enterTo("au_login",["au_li_email","au_li_pass"]);
   enterTo("au_create",["au_up_name","au_up_email","au_up_pass","au_up_pass2"]);
@@ -4349,6 +4420,27 @@ function scheduleSync(){
   clearTimeout(cloudTimer);
   cloudTimer=setTimeout(cloudPush,2500);
 }
+/* Conta criada enquanto a nuvem ainda baixava ficava marcada como pendente
+   mas nunca era enviada (o timer do debounce nunca era criado nesse caso).
+   Estas funções fecham essa corrida: envio imediato e download das contas. */
+window.ftthHasCloudToken=function(){return hasToken()};
+window.ftthCloudPushNow=function(){
+  if(!hasToken())return;
+  if(!cloudReady||cloudHold){cloudDirty=true;return}
+  clearTimeout(cloudTimer);cloudPush();
+};
+window.ftthCloudDownload=function(){
+  if(!hasToken())return Promise.reject(new Error("Nuvem não configurada neste aparelho."));
+  return ghGetFile().then(function(res){
+    if(res.missing||!res.data)return {added:0};
+    var before=authAccounts().map(function(a){return authNormEmail(a.email)});
+    var merged=mergeAccounts(res.data.accounts,authAccounts());
+    var added=merged.filter(function(a){return before.indexOf(authNormEmail(a.email))<0}).length;
+    S.accounts=merged;_origSave();
+    try{renderAuthBox()}catch(e){}
+    return {added:added};
+  });
+};
 function normalizeState(d){
   if(!d||!d.projects||!d.projects.length)throw new Error("O arquivo de dados da nuvem está vazio ou incompleto. Os dados deste aparelho não foram alterados.");
   ["elements","cables","areas","otdr","folders","pendencias","users","team","apiTokens","accounts"].forEach(function(k){if(!Array.isArray(d[k]))d[k]=[]});
@@ -4388,6 +4480,9 @@ function cloudActivate(quiet){
       CFG.lastSync=new Date().toISOString();cfgSave();
       setStatus("ok","Sincronizado");
       if(!quiet)toast("Dados da nuvem carregados.");
+      /* Conta criada durante o download: estava pendente e nunca saía.
+         Agora o envio acontece assim que a nuvem fica pronta. */
+      if(cloudDirty)cloudPush();
     }
   }).catch(function(err){
     cloudHold=false;cloudReady=false;
