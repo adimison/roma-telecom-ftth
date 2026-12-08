@@ -233,6 +233,14 @@ svg text{font-family:inherit}
 .vflbox select,.vflbox input{width:100%;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12.5px;font-weight:700;background:#fff}
 .vflbox .vflinfo{font-size:12px;line-height:1.45;color:#17202b}
 .vflbox .vflinfo b{color:#b91c1c}
+/* luz automática do POP */
+.luz-wrap{padding:14px;overflow-y:auto;height:100%}
+.luz-wrap h3{margin:0 0 8px;font-size:16px}
+.luz-line{display:flex;align-items:baseline;gap:6px;padding:3px 0;font-size:13px;line-height:1.4}
+.luz-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;flex:0 0 8px;transform:translateY(-1px)}
+.luz-branch{color:#b45309;font-weight:800}
+.luz-stop{color:#b45309;font-weight:600}
+.luz-ramal .tbl{margin-top:8px}
 .editor .edmain{flex:1;display:flex;min-height:0}
 .editor .edtools{width:172px;flex:0 0 172px;background:#fff;border-right:1px solid var(--line);padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
 .editor .edtools h4{font-size:10.5px;letter-spacing:.08em;color:var(--muted);margin:6px 0 2px}
@@ -613,6 +621,7 @@ svg text{font-family:inherit}
   <div class="tabs2 pop-tabs" role="tablist" aria-label="Abas do POP">
    <button data-poptab="canvas" class="active">Canvas 2D</button>
    <button data-poptab="manobra">Manobra</button>
+   <button data-poptab="luz">💡 Luz</button>
   </div>
   <button class="ebtn" id="popVFL">🔦 Traço VFL</button>
   <button class="ebtn" id="popOTDR">∿ Traço OTDR</button>
@@ -1032,6 +1041,7 @@ function openCliente(e){
    '<div class="f"><label>Telefone / WhatsApp</label><input id="c_phone" value="'+esc(e.phone||"")+'"></div>'+
    '<div class="f"><label>Endereço</label><input id="c_addr" value="'+esc(e.address||"")+'"></div>'+
    (linked?'<p><span class="badge ok">Conectado: '+esc(linked)+"</span></p>":'<p><span class="badge warn">Sem CTO vinculada — vincule na porta da CTO</span></p>')+
+   popLightClientHTML(e)+
    '<p class="note">Coordenadas: '+e.lat.toFixed(6)+", "+e.lng.toFixed(6)+'</p>'+
    '<div class="actions"><button class="btn primary" id="cSave">Salvar</button><button class="btn" id="cPower">Calcular potência até aqui</button><button class="btn danger" id="cDel">Excluir</button></div>');
   document.getElementById("cSave").addEventListener("click",function(){e.name=val("c_name")||e.name;e.plan=val("c_plan");e.online=val("c_online")==="1";e.pppoe=val("c_pppoe");e.onu=val("c_onu");e.phone=val("c_phone");e.address=val("c_addr");save();renderAll();closePanel();toast("Cliente salvo: "+e.name)});
@@ -1077,6 +1087,7 @@ function openCTO(e,tab){
     '<div class="f"><label>Poste / referência</label><input id="t_ref" value="'+esc(e.ref||"")+'" placeholder="Ex.: Poste em frente ao nº 120"></div>'+
     '<div class="f"><label>Observações</label><textarea id="t_obs">'+esc(e.obs||"")+'</textarea></div>'+
     '<p class="note">Perda do splitter '+esc(e.splitter)+": <b>"+(SPLIT_LOSS[e.splitter]||0)+" dB</b> · Coordenadas: "+e.lat.toFixed(6)+", "+e.lng.toFixed(6)+'</p>'+
+    popLightCTOHTML(e)+
     '<div class="actions"><button class="btn primary" id="tSave">Salvar</button><button class="btn" id="tPower">Calcular potência</button><button class="btn danger" id="tDel">Excluir CTO</button></div>';
   }
   if(tab==="portas"){
@@ -2542,23 +2553,34 @@ function edVFLPortLabel(key){
   var info=n?edOutLoss(n,+p[2]):{pct:null,loss:0};
   return "Saída "+p[2]+" do "+(n?edSplitterLabel(n):"splitter")+(info.pct!=null?(" · "+info.pct+"%"):"")+where;
 }
-function edVFLCompute(){
-  if(!edE||!edVFL||!edVFL.src)return null;
-  var origin=edVFLKey(edVFL.src);
-  if(!edVFLKeyPos(origin))return null;
+/* ---------- GRAFO DE LUZ (compartilhado por VFL e Luz do POP) ----------
+   Um único modelo de rede: as chaves são globais (id do cabo e id do nó
+   são únicos no projeto), então a fibra do drop é o MESMO ponto nas
+   duas caixas. Arestas: fusão fibra -> entrada do splitter; saída ->
+   fibra de um cabo; saída -> entrada (modelo antigo); fibra -> ONU do
+   cliente; entrada -> cada saída (com a perda da saída). Perdas: fusão
+   padrão 0,02 dB / mecânica 0,5 dB; splitter pela tabela (balanceado
+   ED_SPLIT; 1:2 desbalanceado ED_UNBAL); cabo 0,00 dB (mesma convenção
+   do VFL: trecho interno curto); conectores 0,00 dB — o conector na
+   caixa é um registro avulso, sem vínculo com fibra/porta, então
+   nenhuma perda de conector é inventada aqui. */
+function lightSplitterOuts(n,box){
+  var r=String(n.ratio||(box&&box.splitter)||"1:16");
+  var m=parseInt(r.split(":")[1]||"16",10);
+  return isNaN(m)?16:m;
+}
+function buildLightGraph(){
   var adj={};
   function addEdge(a,b,loss,meta,downAB,fus,split){
     (adj[a]=adj[a]||[]).push({to:b,loss:loss,fus:fus||0,split:split||0,down:downAB,meta:meta});
     (adj[b]=adj[b]||[]).push({to:a,loss:loss,fus:fus||0,split:split||0,down:!downAB,meta:meta});
   }
   /* Grafo GLOBAL (todas as caixas do projeto): a luz atravessa o cabo e
-     entra na próxima caixa. As chaves são globais — id do cabo e id do nó
-     são únicos no projeto — então a fibra do drop é o MESMO ponto nas
-     duas caixas: a saída do 1:2 liga nela aqui, e ela entra no 1:16 lá.
-     A fusão saída -> fibra cobra 0,02 dB (padrão) como qualquer fusão, e
-     o cabo entre as caixas soma 0,00 dB (mesma convenção da visão atual:
-     trecho interno curto; sem perda de conector — conector na caixa é
-     registro avulso, sem vínculo com fibra/porta). */
+     entra na próxima caixa. A fusão saída -> fibra cobra 0,02 dB
+     (padrão) como qualquer fusão, e o cabo entre as caixas soma
+     0,00 dB (mesma convenção da visão atual: trecho interno curto;
+     sem perda de conector — conector na caixa é registro avulso, sem
+     vínculo com fibra/porta). */
   edAllSplices().forEach(function(x){
     var sp=x.sp;
     var fl=edFusTypeLossNum(sp.type);
@@ -2577,11 +2599,17 @@ function edVFLCompute(){
   });
   edAllBoxes().forEach(function(b){
     (b.diagram&&b.diagram.nodes||[]).filter(function(n){return n.kind==="splitter"}).forEach(function(n){
-      var outs=edSplitterOuts(n);
+      var outs=lightSplitterOuts(n,b);
       for(var k=1;k<=outs;k++){var ol=edOutLoss(n,k).loss;addEdge("i:"+n.id,"o:"+n.id+":"+k,ol,{kind:"internal",node:n,out:k},true,0,ol)}
     });
   });
-  var dir=edVFL.dir||"ambos",srcPw=+edVFL.power||0;
+  return adj;
+}
+/* Propagação (menor perda acumulada) a partir de UMA origem.
+   dir "baixo" só desce (em direção ao cliente); "cima" só sobe;
+   "ambos" os dois sentidos. Retorna mapa chave -> {power,loss,fus,
+   split,prev,edge}; prev forma a árvore do caminho (para o ramal). */
+function propagateLight(adj,origin,srcPw,dir){
   var best={};best[origin]={loss:0,fus:0,split:0,prev:null,edge:null};
   var open=[origin];
   while(open.length){
@@ -2597,10 +2625,22 @@ function edVFLCompute(){
       }
     });
   }
-  var ports={},edges=[],seenEdge={};
+  var ports={};
   Object.keys(best).forEach(function(key){
     var b=best[key];
-    ports[key]={power:srcPw-b.loss,fus:b.fus,split:b.split};
+    ports[key]={power:srcPw-b.loss,loss:b.loss,fus:b.fus,split:b.split,prev:b.prev,edge:b.edge};
+  });
+  return ports;
+}
+function edVFLCompute(){
+  if(!edE||!edVFL||!edVFL.src)return null;
+  var origin=edVFLKey(edVFL.src);
+  if(!edVFLKeyPos(origin))return null;
+  var dir=edVFL.dir||"ambos",srcPw=+edVFL.power||0;
+  var ports=propagateLight(buildLightGraph(),origin,srcPw,dir);
+  var edges=[],seenEdge={};
+  Object.keys(ports).forEach(function(key){
+    var b=ports[key];
     if(b.prev){
       var ek=[key,b.prev].sort().join("|");
       if(!seenEdge[ek]){
@@ -2644,6 +2684,308 @@ function edVFLStop(){
   edRender();
   toast("VFL desligado.");
 }
+/* ---------- LUZ AUTOMÁTICA DO POP ----------
+   A luz sai de cada porta GPON da OLT com a luz ligada e entra na rede
+   pelo MESMO grafo do VFL (buildLightGraph + propagateLight, só
+   "baixo"): porta OLT -> manobra -> porta DIO -> fibra N dos cabos
+   vinculados ao DIO (a porta N do DIO alimenta a fibra N do cabo), ou
+   direto porta OLT -> fibra N dos cabos vinculados à própria OLT
+   (quando não há manobra). Sem manobra e sem vínculo, a porta não gera
+   ramal nenhum: nada aparece. O cálculo é refeito do zero a cada
+   leitura (sem cache), então qualquer ligação, fusão, splitter ou cabo
+   que mudar já aparece certo na próxima abertura da aba Luz, da CTO ou
+   do cliente — sem apertar nada além de ligar a luz. Os campos
+   lightOn / lightPower / lightPortPower vivem no equipamento OLT
+   (popData) e são salvos com o projeto, como o resto do POP. */
+function popLightEnsureOLT(eq){
+  if(!eq)return;
+  if(eq.lightOn==null)eq.lightOn=false;
+  if(eq.lightPower==null||isNaN(+eq.lightPower))eq.lightPower=+(S.settings.oltPower||5);
+  if(!eq.lightPortPower||typeof eq.lightPortPower!=="object")eq.lightPortPower={};
+}
+function popLightPortPower(eq,portId){
+  popLightEnsureOLT(eq);
+  var v=eq.lightPortPower[portId];
+  return (v!=null&&v!=="")?+v:+eq.lightPower;
+}
+function popLightPatchOf(popEl,pid){
+  var d=popEl&&popEl.popData;if(!d)return null;
+  return (d.patches||[]).find(function(p){return p.a===pid||p.b===pid})||null;
+}
+function popLightPortNum(portId){
+  var m=String(portId||"").match(/:P(\d+)$/);
+  return m?+m[1]:0;
+}
+/* Origens de luz de UM pop: uma por (porta GPON ligada x fibra de
+   cabo alcançada). Retorna [{pop,olt,portId,portLabel,portRef,power,
+   entry:{key,cable,fiber,via,dioName,dioPort}}]. */
+function popLightOrigins(popEl){
+  var out=[];
+  var d=popEl&&popEl.popData;if(!d)return out;
+  (d.equips||[]).filter(function(eq){return eq.kind==="olt"}).forEach(function(eq){
+    popLightEnsureOLT(eq);
+    if(!eq.lightOn)return;
+    popPortsOf(eq).filter(function(p){return p.group==="GPON"}).forEach(function(p){
+      var patch=popLightPatchOf(popEl,p.id);
+      var entries=[];
+      if(patch){
+        var peerId=patch.a===p.id?patch.b:patch.a;
+        var parts=String(peerId).split(":");
+        var peerEq=(d.equips||[]).find(function(x){return x.id===parts[0]});
+        if(peerEq&&peerEq.kind==="dio"){
+          var num=popLightPortNum(peerId);
+          (peerEq.cables||[]).forEach(function(cid){
+            var cb=cabs().find(function(x){return x.id===cid});
+            if(cb&&num>=1&&num<=(cb.fibers||0))entries.push({key:"f:"+cb.id+":"+num,cable:cb,fiber:num,via:"dio",dioName:peerEq.name,dioPort:num});
+          });
+        }
+      }else{
+        var n=popLightPortNum(p.id);
+        (eq.cables||[]).forEach(function(cid){
+          var cb=cabs().find(function(x){return x.id===cid});
+          if(cb&&n>=1&&n<=(cb.fibers||0))entries.push({key:"f:"+cb.id+":"+n,cable:cb,fiber:n,via:"olt"});
+        });
+      }
+      entries.forEach(function(en){
+        out.push({pop:popEl,olt:eq,portId:p.id,portLabel:p.label,portRef:p.ref,power:popLightPortPower(eq,p.id),entry:en});
+      });
+    });
+  });
+  return out;
+}
+function popLightKeyBox(key){
+  var p=String(key).split(":");
+  if(p[0]==="i"||p[0]==="o"){var f=edFindNodeGlobal(p[1]);return f?f.box:null}
+  return null;
+}
+function popLightKeyLabel(key){
+  var p=String(key).split(":");
+  if(p[0]==="f"){var c=cabs().find(function(x){return x.id===p[1]});return "Cabo "+(c?c.name:"?")+" · fibra "+p[2]+" ("+ABNT[(+p[2]-1)%12].toLowerCase()+")"}
+  if(p[0]==="c"){var cl=S.elements.find(function(x){return x.id===p[1]});return "ONU · "+(cl?cl.name:"cliente")}
+  var f=edFindNodeGlobal(p[1]);var n=f?f.node:null;var box=f?f.box:null;
+  if(p[0]==="i")return (box?box.name:"Caixa")+" · entrada do "+(n?edSplitterLabel(n):"splitter");
+  var info=n?edOutLoss(n,+p[2]):{pct:null,loss:0};
+  return (box?box.name:"Caixa")+" · saída "+p[2]+(info.pct!=null?(" · "+info.pct+"%"):"")+" · −"+fmtDb(info.loss)+" dB";
+}
+function popLightOriginLabel(o){
+  var s=o.pop.name+" · OLT "+o.olt.name+" "+o.portLabel+" ("+o.portRef+") · +"+edFmtDbm(o.power);
+  if(o.entry.via==="dio")return s+" → DIO "+o.entry.dioName+" P"+o.entry.dioPort+" → "+o.entry.cable.name+" fibra "+o.entry.fiber;
+  return s+" → "+o.entry.cable.name+" fibra "+o.entry.fiber+" (direto, sem DIO)";
+}
+/* Caixas e clientes SEM luz ligados por cabo (transitivamente) às
+   caixas acesas deste ramal: o "resto do ramal" quando um trecho está
+   desconectado. litBoxIds/litClientIds são globais (toda a luz do
+   projeto), então nada que já recebe luz de outro ramal aparece aqui. */
+function popLightUnlitDownstream(seedIds,litBoxIds,litClientIds){
+  var boxes=[],clients=[],seen={},queue=[];
+  seedIds.forEach(function(id){
+    var el=S.elements.find(function(x){return x.id===id});
+    if(!el)return;
+    if(el.type==="cliente"){if(!litClientIds[el.id]&&clients.indexOf(el)<0)clients.push(el);return}
+    if(el.type==="cto"||el.type==="ceo"){
+      if(!litBoxIds[el.id]&&boxes.indexOf(el)<0)boxes.push(el);
+      if(!seen[el.id]){seen[el.id]=1;queue.push(el.id)}
+    }
+  });
+  while(queue.length){
+    var id=queue.shift();
+    var box=S.elements.find(function(x){return x.id===id});
+    if(!box)continue;
+    edBoxCables(box).forEach(function(c){
+      (c.links||[]).forEach(function(otherId){
+        if(otherId===id)return;
+        var el=S.elements.find(function(x){return x.id===otherId});
+        if(!el)return;
+        if(el.type==="cto"||el.type==="ceo"){
+          if(!litBoxIds[el.id]&&!seen[el.id]){seen[el.id]=1;boxes.push(el);queue.push(el.id)}
+        }else if(el.type==="cliente"){
+          if(!litClientIds[el.id]&&clients.indexOf(el)<0)clients.push(el);
+        }
+      });
+    });
+  }
+  return {boxes:boxes,clients:clients};
+}
+/* Calcula a luz do projeto inteiro. Retorna {origins,ramais,global}:
+   ramais: um por origem, com ports (mapa chave -> {power,...}),
+   children (árvore do caminho), boxOrder (CTOs no caminho, na ordem
+   em que a luz chega), terminalBoxes (últimas CTOs do ramal),
+   clients (clientes acesos) e unlitBoxes/unlitClients (sem sinal).
+   global: mapa chave -> {power,origin} com a maior potência (quando
+   duas origens alcançam o mesmo ponto, vale a mais forte). */
+function popLightCompute(){
+  var adj=buildLightGraph();
+  var origins=[];
+  els().filter(function(e){return e.type==="pop"}).forEach(function(popEl){
+    popLightOrigins(popEl).forEach(function(o){origins.push(o)});
+  });
+  var global={};
+  var ramais=origins.map(function(o){
+    var ports=propagateLight(adj,o.entry.key,o.power,"baixo");
+    var keys=Object.keys(ports);
+    keys.forEach(function(k){
+      if(!global[k]||ports[k].power>global[k].power)global[k]={power:ports[k].power,origin:o};
+    });
+    var children={};
+    keys.forEach(function(k){var pv=ports[k].prev;if(pv){(children[pv]=children[pv]||[]).push(k)}});
+    var boxOrder=[],boxSeen={};
+    var queue=[o.entry.key],seenQ={};
+    seenQ[o.entry.key]=1;
+    while(queue.length){
+      var cur=queue.shift();
+      var b=popLightKeyBox(cur);
+      if(b&&!boxSeen[b.id]){boxSeen[b.id]=1;boxOrder.push(b)}
+      (children[cur]||[]).forEach(function(ch){if(!seenQ[ch]){seenQ[ch]=1;queue.push(ch)}});
+    }
+    var terminalBoxes=boxOrder.filter(function(b){
+      var desc={},q=[];
+      keys.forEach(function(k){if(popLightKeyBox(k)===b)q.push(k)});
+      while(q.length){var cc=q.shift();(children[cc]||[]).forEach(function(ch){if(!desc[ch]){desc[ch]=1;q.push(ch)}})}
+      return !Object.keys(desc).some(function(k){var bb=popLightKeyBox(k);return bb&&bb.id!==b.id});
+    });
+    var clients=keys.filter(function(k){return k.indexOf("c:")===0}).map(function(k){return {key:k,client:S.elements.find(function(x){return x.id===k.slice(2)}),power:ports[k].power}});
+    return {origin:o,ports:ports,children:children,boxOrder:boxOrder,terminalBoxes:terminalBoxes,clients:clients,unlitBoxes:[],unlitClients:[]};
+  });
+  var litBoxIds={},litClientIds={};
+  Object.keys(global).forEach(function(k){
+    var bb=popLightKeyBox(k);if(bb)litBoxIds[bb.id]=1;
+    if(k.indexOf("c:")===0)litClientIds[k.slice(2)]=1;
+  });
+  ramais.forEach(function(r){
+    var seedIds=r.boxOrder.map(function(b){return b.id});
+    (r.origin.entry.cable.links||[]).forEach(function(id){if(seedIds.indexOf(id)<0)seedIds.push(id)});
+    var u=popLightUnlitDownstream(seedIds,litBoxIds,litClientIds);
+    r.unlitBoxes=u.boxes;r.unlitClients=u.clients;
+  });
+  return {origins:origins,ramais:ramais,global:global};
+}
+/* Maior potência que chega numa caixa (na entrada do splitter dela),
+   com a origem; null = sem sinal. */
+function popLightBoxPower(boxId){
+  var res=popLightCompute();
+  var best=null;
+  Object.keys(res.global).forEach(function(k){
+    var b=popLightKeyBox(k);
+    if(b&&b.id===boxId){
+      var g=res.global[k];
+      if(!best||g.power>best.power)best={power:g.power,origin:g.origin,key:k};
+    }
+  });
+  return best;
+}
+function popLightClientPower(clientId){
+  var res=popLightCompute();
+  var g=res.global["c:"+clientId];
+  return g?{power:g.power,origin:g.origin}:null;
+}
+function popLightCTOHTML(e){
+  var lp=popLightBoxPower(e.id);
+  if(lp)return '<p><span class="badge ok">💡 Luz chegando: <b>'+esc(edFmtDbm(lp.power))+'</b> · '+esc(lp.origin.pop.name)+' · '+esc(lp.origin.olt.name)+' '+esc(lp.origin.portLabel)+'</span></p>';
+  return '<p><span class="badge warn">💡 Sem sinal — nenhuma luz da OLT chega nesta caixa</span></p>';
+}
+function popLightClientHTML(e){
+  var lp=popLightClientPower(e.id);
+  if(lp)return '<p><span class="badge ok">💡 Luz na ONU: <b>'+esc(edFmtDbm(lp.power))+'</b> · '+esc(lp.origin.pop.name)+' · '+esc(lp.origin.olt.name)+' '+esc(lp.origin.portLabel)+'</span></p>';
+  return '<p><span class="badge warn">💡 Sem sinal na ONU — a luz da OLT não chega até este cliente</span></p>';
+}
+function popLightTreeHTML(r){
+  var s="";
+  function line(key,depth,branch){
+    var p=r.ports[key];if(!p)return;
+    var kids=r.children[key]||[];
+    var note="";
+    if(key.indexOf("c:")===0){
+      note=(p.power>=-27&&p.power<=-8)?' <span class="badge ok">✓ na faixa GPON</span>':' <span class="badge warn">⚠ fora da faixa GPON (−8 a −27 dBm)</span>';
+    }else if(!kids.length){
+      if(key===r.origin.entry.key)note=' <span class="luz-stop">· Sem sinal — esta fibra não está ligada a nenhum splitter; a luz para aqui.</span>';
+      else note=' <span class="luz-stop">· a luz para aqui — sem ligação adiante.</span>';
+    }
+    s+='<div class="luz-line" style="margin-left:'+(depth*18)+'px">'+(branch?'<span class="luz-branch">↳</span>':"")+'<span class="luz-dot"></span><b>'+esc(popLightKeyLabel(key))+'</b> · <b>'+esc(edFmtDbm(p.power))+'</b>'+note+'</div>';
+    kids.forEach(function(ch){line(ch,kids.length>1?depth+1:depth,kids.length>1)});
+  }
+  line(r.origin.entry.key,0,false);
+  return s;
+}
+function popLightRamalHTML(r,i){
+  var o=r.origin;
+  var h='<div class="listcard luz-ramal"><b>Ramal '+(i+1)+' — '+esc(o.olt.name)+' '+esc(o.portLabel)+' · +'+esc(edFmtDbm(o.power))+'</b><br><span style="color:#475569">'+esc(popLightOriginLabel(o))+'</span>';
+  h+='<div style="margin-top:6px">'+popLightTreeHTML(r)+'</div>';
+  var boxNames=r.boxOrder.map(function(b){return esc(b.name)}).join(" → ");
+  var lastBoxes=r.terminalBoxes.map(function(b){return esc(b.name)}).join(", ");
+  h+='<p class="note" style="margin:8px 0 0">CTOs no caminho: '+(boxNames||"nenhuma")+' · última CTO do ramal: <b>'+(lastBoxes||"—")+'</b>';
+  if(r.clients.length)h+=' · fim: '+r.clients.map(function(c){return esc(c.client?c.client.name:"cliente")+" "+esc(edFmtDbm(c.power))}).join(", ");
+  h+='</p>';
+  if(r.unlitBoxes.length||r.unlitClients.length){
+    h+='<p class="note" style="margin:4px 0 0;color:#b45309"><b>⚠ Sem sinal:</b> a luz para antes de chegar em '+
+      r.unlitBoxes.map(function(b){return esc(b.name)}).join(", ")+
+      ((r.unlitBoxes.length&&r.unlitClients.length)?", ":"")+
+      r.unlitClients.map(function(c){return esc(c.name)+" (ONU)"}).join(", ")+
+      ' — trecho desconectado (fibra sem fusão, saída livre ou cabo sem ligação).</p>';
+  }
+  h+='</div>';
+  return h;
+}
+/* Aba "Luz" do editor do POP: fonte de luz por OLT (interruptor +
+   potência padrão e por porta) e os ramais com a luz na rede. */
+function popLightRenderLuz(){
+  var wrap=document.getElementById("popCanvas");
+  if(!popE){wrap.innerHTML="";return}
+  var d=popE.popData;
+  var olts=d.equips.filter(function(eq){return eq.kind==="olt"});
+  var h='<div class="luz-wrap">';
+  h+='<h3>💡 Luz automática do POP</h3>';
+  h+='<p class="note" style="margin:0 0 10px">A luz sai da OLT, passa pela manobra/DIO até o cabo e segue o caminho real das fusões até as CTOs e os clientes — sem clicar em cada ponto. O painel recalcula sozinho sempre que uma ligação, fusão, splitter ou cabo muda (basta salvar). Perdas: fusão padrão 0,02 dB · mecânica 0,5 dB · splitter conforme a tabela · cabo 0,00 dB (mesma convenção do VFL) · conectores 0,00 dB (o conector na caixa é um registro avulso, sem vínculo com fibra/porta).</p>';
+  if(!olts.length)h+='<div class="empty">Nenhuma OLT neste POP — adicione uma OLT no Canvas 2D.</div>';
+  olts.forEach(function(eq){
+    popLightEnsureOLT(eq);
+    h+='<div class="listcard"><b>'+esc(eq.name)+'</b> · '+(eq.slots||1)+' slot(s) · '+(eq.perSlot||8)+' portas/slot';
+    h+='<div class="frow" style="margin-top:8px"><div class="f"><label>Fonte de luz (OLT) — potência de saída (dBm)</label><input type="number" step="0.1" data-luz-pw="'+eq.id+'" value="'+eq.lightPower+'"></div>';
+    h+='<div class="f"><label>Luz</label><button class="btn '+(eq.lightOn?"primary":"")+'" data-luz-toggle="'+eq.id+'">'+(eq.lightOn?"💡 Luz ligada — clique para desligar":"○ Luz desligada — clique para ligar")+'</button></div></div>';
+    h+='<table class="tbl"><thead><tr><th>Porta</th><th>Destino (manobra/DIO → cabo)</th><th>Potência (dBm)</th><th>Estado</th></tr></thead><tbody>';
+    popPortsOf(eq).filter(function(p){return p.group==="GPON"}).forEach(function(p){
+      var patch=popLightPatchOf(popE,p.id);
+      var dest="— sem manobra —",state='<span class="badge">sem ramal</span>';
+      if(patch){
+        var peerId=patch.a===p.id?patch.b:patch.a;
+        var parts=String(peerId).split(":");
+        var peerEq=d.equips.find(function(x){return x.id===parts[0]});
+        if(peerEq&&peerEq.kind==="dio"){
+          var num=popLightPortNum(peerId);
+          var cbs=(peerEq.cables||[]).map(function(cid){return cabs().find(function(x){return x.id===cid})}).filter(Boolean);
+          if(!cbs.length){dest=esc(peerEq.name)+" P"+num+" → DIO sem cabo vinculado (use “Vincular Cabos” no DIO)";state='<span class="badge warn">sem cabo</span>'}
+          else{
+            dest=esc(peerEq.name)+" P"+num+" → "+cbs.map(function(cb){return esc(cb.name)+" fibra "+num+(num>(cb.fibers||0)?" (não existe — cabo de "+cb.fibers+"F)":"")}).join(", ");
+            state=eq.lightOn?'<span class="badge ok">💡 acesa</span>':'<span class="badge">luz desligada</span>';
+          }
+        }else{
+          dest="Manobra para "+esc(peerEq?peerEq.name:"?")+" (não é DIO — sem saída para cabo)";
+          state='<span class="badge warn">sem cabo</span>';
+        }
+      }else if((eq.cables||[]).length){
+        var n0=popLightPortNum(p.id);
+        var cbs0=(eq.cables||[]).map(function(cid){return cabs().find(function(x){return x.id===cid})}).filter(Boolean);
+        dest=cbs0.map(function(cb){return esc(cb.name)+" fibra "+n0+(n0>(cb.fibers||0)?" (não existe — cabo de "+cb.fibers+"F)":"")}).join(", ")+" (direto, sem DIO)";
+        state=eq.lightOn?'<span class="badge ok">💡 acesa</span>':'<span class="badge">luz desligada</span>';
+      }
+      var pw=eq.lightPortPower[p.id];
+      h+='<tr><td><b>'+esc(p.label)+'</b> <span style="color:#64748b">'+esc(p.ref)+'</span></td><td>'+dest+'</td><td><input type="number" step="0.1" style="width:84px" data-luz-portpw="'+eq.id+':'+p.id+'" value="'+(pw!=null?pw:"")+'" placeholder="'+eq.lightPower+'"></td><td>'+state+'</td></tr>';
+    });
+    h+='</tbody></table></div>';
+  });
+  var res=popLightCompute();
+  var myRamais=res.ramais.filter(function(r){return r.origin.pop===popE});
+  h+='<h3 style="margin-top:14px">Luz na rede — ramais deste POP</h3>';
+  if(!myRamais.length)h+='<div class="empty">Nenhum ramal com luz. Ligue a luz numa OLT acima e faça a manobra OLT → DIO → cabo (vincule o cabo no DIO) para a luz entrar na rede.</div>';
+  myRamais.forEach(function(r,i){h+=popLightRamalHTML(r,i)});
+  var other=res.ramais.filter(function(r){return r.origin.pop!==popE});
+  if(other.length)h+='<p class="note">Outros POPs deste projeto com luz ligada: '+other.length+' ramal(is) — abra o POP dele para ver.</p>';
+  h+='</div>';
+  wrap.innerHTML=h;
+  wrap.querySelectorAll("[data-luz-toggle]").forEach(function(b){b.addEventListener("click",function(){var eq=popEqById(b.dataset.luzToggle);if(!eq)return;popLightEnsureOLT(eq);eq.lightOn=!eq.lightOn;popRender();toast(eq.lightOn?("Luz ligada: "+eq.name+" (salve para gravar)."):("Luz desligada: "+eq.name+" (salve para gravar)."))})});
+  wrap.querySelectorAll("[data-luz-pw]").forEach(function(inp){inp.addEventListener("change",function(){var eq=popEqById(inp.dataset.luzPw);if(!eq)return;var v=parseFloat(inp.value);if(!isNaN(v)){popLightEnsureOLT(eq);eq.lightPower=v;popRender()}})});
+  wrap.querySelectorAll("[data-luz-portpw]").forEach(function(inp){inp.addEventListener("change",function(){var parts=inp.dataset.luzPortpw.split(":");var eq=popEqById(parts[0]);if(!eq)return;popLightEnsureOLT(eq);var pid=parts.slice(1).join(":");var v=inp.value.trim();if(v===""||isNaN(parseFloat(v)))delete eq.lightPortPower[pid];else eq.lightPortPower[pid]=parseFloat(v);popRender()})});
+}
+
 function edFusSelSources(){
   var out=[];
   Object.keys(edFusSelSet).forEach(function(k){
@@ -2860,7 +3202,8 @@ function edRenderFus(){
   }
   s+="</svg>";
   document.getElementById("edCanvas").innerHTML=s;
-  document.getElementById("edLoss").textContent="Gerenciar fusões · Fusões: "+edFusCount()+(g.cables.length?" · "+g.cables.length+" cabo(s) ligado(s)":" · nenhum cabo ligado");
+  var edLight=popLightBoxPower(edE.id);
+  document.getElementById("edLoss").textContent="Gerenciar fusões · Fusões: "+edFusCount()+(g.cables.length?" · "+g.cables.length+" cabo(s) ligado(s)":" · nenhum cabo ligado")+(edLight?(" · 💡 Luz: "+edFmtDbm(edLight.power)+" ("+edLight.origin.pop.name+" · "+edLight.origin.olt.name+" "+edLight.origin.portLabel+")"):" · 💡 Sem sinal");
   edFusHint();
   edVFLUpdateBar();
   bindFusSvg();
@@ -3234,6 +3577,9 @@ function ensurePop(e){
       eq.ports=eq.slots*eq.perSlot;
       if(!eq.u)eq.u=1;
       if(!eq.model)eq.model="Configuração Personalizada";
+      if(eq.lightOn==null)eq.lightOn=false;
+      if(eq.lightPower==null||isNaN(+eq.lightPower))eq.lightPower=+(S.settings.oltPower||5);
+      if(!eq.lightPortPower||typeof eq.lightPortPower!=="object")eq.lightPortPower={};
     }
     if(eq.kind==="dio"){
       if(!eq.ports)eq.ports=24;
@@ -3559,7 +3905,7 @@ function popRender(){
   document.getElementById("popVFL").classList.toggle("on",popTrace==="vfl");
   document.getElementById("popOTDR").classList.toggle("on",popTrace==="otdr");
   popRenderBanner();
-  if(popTab==="canvas")popRenderCanvas();else popRenderManobra();
+  if(popTab==="canvas")popRenderCanvas();else if(popTab==="luz")popLightRenderLuz();else popRenderManobra();
 }
 /* ---------- abrir / salvar / fechar ---------- */
 function openPopEditor(e){
