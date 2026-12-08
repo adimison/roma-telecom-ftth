@@ -228,6 +228,11 @@ svg text{font-family:inherit}
 .ebtn:hover{background:#fff7f0}
 .ebtn.primary{background:var(--orange);border-color:var(--orange);color:#fff}
 .ebtn.on{background:#17202b;color:#fff;border-color:#17202b}
+.vflbox{border:1.5px solid #e5484d;border-radius:10px;padding:8px;background:#fff5f5;display:flex;flex-direction:column;gap:6px}
+.vflbox label{font-size:11px;font-weight:800;color:#7f1d1d;display:block;margin-bottom:2px}
+.vflbox select,.vflbox input{width:100%;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12.5px;font-weight:700;background:#fff}
+.vflbox .vflinfo{font-size:12px;line-height:1.45;color:#17202b}
+.vflbox .vflinfo b{color:#b91c1c}
 .editor .edmain{flex:1;display:flex;min-height:0}
 .editor .edtools{width:172px;flex:0 0 172px;background:#fff;border-right:1px solid var(--line);padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
 .editor .edtools h4{font-size:10.5px;letter-spacing:.08em;color:var(--muted);margin:6px 0 2px}
@@ -548,6 +553,14 @@ svg text{font-family:inherit}
    <h4>TESTES</h4>
    <button class="ebtn" id="edAddVFL">🔦 VFL</button>
    <button class="ebtn" id="edOTDR">∿ Traço OTDR</button>
+   <div class="vflbox" id="edVFLBox" style="display:none">
+    <h4 style="margin:0;color:#b91c1c">🔦 VFL — TESTE DE LUZ</h4>
+    <div><label for="vflDir">Sentido da luz</label><select id="vflDir"><option value="ambos">Luz nos dois sentidos</option><option value="cima">Luz só pra cima</option><option value="baixo">Luz só pra baixo</option></select></div>
+    <div><label for="vflPower">Fonte / lanterna (dBm)</label><input id="vflPower" type="number" step="0.1" value="5"></div>
+    <div class="vflinfo" id="vflInfo">Clique numa fibra, entrada ou saída para acender a luz.</div>
+    <button class="ebtn" id="vflClear" type="button">✕ Limpar origem</button>
+    <button class="ebtn" id="vflOff" type="button">Desligar VFL</button>
+   </div>
    <h4>DIAGRAMA</h4>
    <button class="ebtn" id="edFit">▦ Ajustar à Grade</button>
    <button class="ebtn" id="edUndo">↩ Desfazer</button>
@@ -2094,7 +2107,11 @@ function qrModal(e){
 }
 /* ---------- EDITOR DE CTO/CEO (diagrama) ---------- */
 var ED_SPLIT={"1:2":3.0,"1:4":6.5,"1:8":9.6,"1:16":13.3};
-var ED_UNBAL=[["1/99",20.0,0.3],["5/95",13.5,0.5],["10/90",10.5,0.7],["15/85",8.5,0.9],["20/80",7.5,1.1],["25/75",6.5,1.3],["30/70",5.8,1.5],["35/65",5.2,1.8],["40/60",4.7,2.0],["45/55",4.2,2.2],["50/50",3.5,3.5]];
+/* Splitter desbalanceado 1:2 RF — as 10 razões do original (sem 35/65, sem
+   50/50, sem 1:4/1:8/1:16 desbalanceado): [razão, perda derivação, perda
+   passagem] em dB. 2/98 calculado: -10*log10(%) + perda excedente da
+   tabela (deriv. 17,4 dB · pass. 0,3 dB). */
+var ED_UNBAL=[["1/99",20.0,0.3],["2/98",17.4,0.3],["5/95",13.5,0.5],["10/90",10.5,0.7],["15/85",8.5,0.9],["20/80",7.5,1.1],["25/75",6.5,1.3],["30/70",5.8,1.5],["40/60",4.7,2.0],["45/55",4.2,2.2]];
 var edE=null,edSel=null,edSelSet={},edUndo=[],edRedo=[],edView={x:0,y:0,w:1000,h:600},edSnapshot=null,edOTDR=false,edCopy=null,edDrag=null;
 function ensureDiagram(e){
   if(!e.splices)e.splices=[];
@@ -2165,8 +2182,10 @@ function edRenderSoft(){
    adicionar nada dentro do editor. Se o cabo for removido no mapa, ele some
    daqui. A ligação fibra → splitter é manual: arrastar, clicar ou ferramenta
    Fusão (F). Não existe botão "Sangria": a sangria É ligar a fibra na entrada
-   do splitter. Os valores em dB NÃO aparecem nesta visão (como no original);
-   eles ficam na visão "Diagrama (dB)". */
+   do splitter. Saídas de splitter desbalanceado 1:2 mostram % e perda em dB
+   sempre (ex.: "1 · 90% · -0,7 dB"); balanceados mostram só a perda em dB no
+   cabeçalho, sem %. O botão 🔦 VFL acende a luz no caminho conectado, com a
+   potência em dBm em cada porta. */
 var edTab="fus";
 var edFusZoom=1;
 var edFusSelSet={};
@@ -2207,7 +2226,38 @@ function edFusPushUndo(){if(!edE)return;edFusUndo.push(JSON.stringify(edE.splice
 function edFusUndoDo(){if(!edE||!edFusUndo.length)return;edFusRedo.push(JSON.stringify(edE.splices||[]));edE.splices=JSON.parse(edFusUndo.pop());edFusSelSet={};edFusSyncList();edRender()}
 function edFusRedoDo(){if(!edE||!edFusRedo.length)return;edFusUndo.push(JSON.stringify(edE.splices||[]));edE.splices=JSON.parse(edFusRedo.pop());edFusSelSet={};edFusSyncList();edRender()}
 function edSplitterOuts(n){var r=String(n.ratio||(edE&&edE.splitter)||"1:16");var m=parseInt(r.split(":")[1]||"16",10);return isNaN(m)?16:m}
-function edSplitterLabel(n){return n.ratio?("Splitter "+n.ratio):(n.label||"Splitter")}
+/* Splitter desbalanceado 1:2 RF (só 1:2; 10 razões do original, sem 35/65):
+   o nó guarda ratio "1:2" + unbal "10/90". Nós antigos trazem a razão no
+   rótulo ("Splitter 1:2 10/90") — ela é lida de lá. Saída 1 (embaixo,
+   círculo preto) = passagem (ex.: 90%); saída 2 (em cima, círculo
+   branco) = derivação (ex.: 10%). ED_UNBAL: [razão, perda deriv., perda pass.] */
+function edUnbalEntry(n){
+  if(!n||n.kind!=="splitter"||String(n.ratio)!=="1:2")return null;
+  var e=null;
+  if(n.unbal)e=ED_UNBAL.find(function(x){return x[0]===n.unbal});
+  if(!e){var m=String(n.label||"").match(/(\d{1,2})\s*\/\s*(\d{1,2})/);if(m)e=ED_UNBAL.find(function(x){return x[0]===m[1]+"/"+m[2]})}
+  if(!e)return null;
+  if(!n.unbal)n.unbal=e[0];
+  var p=e[0].split("/");
+  return {label:e[0],tap:+e[1],thru:+e[2],tapPct:+p[0],thruPct:+p[1]};
+}
+function edSplitterLabel(n){
+  if(n&&String(n.ratio)==="1:2"){
+    var u=edUnbalEntry(n);
+    if(u)return "Splitter 1:2 "+u.label;
+    if(/\/\d/.test(String(n.label||"")))return n.label;
+  }
+  return (n&&n.ratio)?("Splitter "+n.ratio):((n&&n.label)||"Splitter");
+}
+/* Perda e % de UMA saída: desbalanceado 1:2 → saída 1 = passagem,
+   saída 2 = derivação; balanceado → mesma perda ED_SPLIT em todas. */
+function edOutLoss(n,out){
+  var u=edUnbalEntry(n);
+  if(u)return out===1?{pct:u.thruPct,loss:u.thru}:{pct:u.tapPct,loss:u.tap};
+  var r=String(n.ratio||"1:16");
+  return {pct:null,loss:ED_SPLIT[r]!=null?ED_SPLIT[r]:(+n.loss||0)};
+}
+function edFusTypeLossNum(t){return t==="mecanica"?0.5:0.02}
 function edFusFiberColor(n){return ABNT_HEX[(n-1)%12]}
 function edFusTextOn(hex){return (hex==="#f8fafc"||hex==="#eab308")?"#1f2937":"#fff"}
 function edFusTypeLabel(t){return t==="mecanica"?"Fusão Mecânica 0,5 dB":"Fusão Padrão 0,02 dB"}
@@ -2235,7 +2285,7 @@ function edFusSrcDesc(src){
 function edFusLayout(){
   var cables=edBoxCables(edE);
   var sps=(edE.diagram?edE.diagram.nodes:[]).filter(function(n){return n.kind==="splitter"});
-  var g={cables:[],splitters:[],contentW:660,contentH:320};
+  var g={cables:[],splitters:[],contentW:820,contentH:320};
   var y=16;
   cables.forEach(function(c){
     var fibers=c.fibers||0;
@@ -2251,7 +2301,8 @@ function edFusLayout(){
     var outs=edSplitterOuts(n);
     var h=Math.max(96,44+outs*22+12);
     var outsPos=[];
-    for(var k=1;k<=outs;k++)outsPos.push({n:k,x:430+190,y:sy+34+(k-1)*22});
+    var unbal=!!edUnbalEntry(n);
+    for(var k=1;k<=outs;k++){var row=unbal?(outs-k):(k-1);outsPos.push({n:k,x:430+190,y:sy+34+row*22})}
     g.splitters.push({node:n,x:430,y:sy,w:190,h:h,outs:outs,input:{x:430,y:sy+h/2},outputs:outsPos});
     sy+=h+20;
   });
@@ -2265,7 +2316,7 @@ function edFusSrcPos(src){
   if(src.kind==="fiber"){
     for(i=0;i<g.cables.length;i++){if(g.cables[i].cable.id===src.cableId){var d=g.cables[i].dots[src.fiber-1];return d?{x:d.x,y:d.y}:null}}
   }else{
-    for(j=0;j<g.splitters.length;j++){if(g.splitters[j].node.id===src.nodeId){var o=g.splitters[j].outputs[src.out-1];return o?{x:o.x,y:o.y}:null}}
+    for(j=0;j<g.splitters.length;j++){if(g.splitters[j].node.id===src.nodeId){var o=g.splitters[j].outputs.find(function(oo){return oo.n===src.out});return o?{x:o.x,y:o.y}:null}}
   }
   return null;
 }
@@ -2309,6 +2360,126 @@ function edFusSyncList(){
     return {fiber:"Saída "+s.fromOut,loss:edFusTypeLoss(s.type),from:edFusSpliceDesc(s),to:edFusTargetDesc(s)+" (entrada)"};
   });
 }
+/* ---------- VFL (teste de luz) — Gerenciar fusões ----------
+   O botão 🔦 VFL (TESTES) liga o modo: clicar numa fibra, na entrada
+   ou numa saída de splitter define a ORIGEM da luz; o traço vermelho
+   segue o caminho conectado (fibra → entrada → saídas ligadas →
+   próximo elemento), respeitando o sentido: "baixo" só desce (em
+   direção ao cliente), "cima" só sobe (em direção à OLT), "ambos" os
+   dois. A luz NÃO atravessa um splitter sem perda: cada saída cobra a
+   sua perda (balanceado: ED_SPLIT; 1:2 desbalanceado: derivação ou
+   passagem da tabela ED_UNBAL) e cada fusão cobra 0,02 dB (padrão) ou
+   0,5 dB (mecânica). A potência mostrada em cada porta é
+   fonte − perdas do caminho; dentro da caixa o cabo não soma perda
+   (trecho interno curto) e não há conectores nesta visão — o painel
+   mostra 0,00 dB nesses itens. Clicar num ponto já aceso mostra a
+   potência dele no painel (sem mover a origem); "Limpar origem"
+   permite escolher outra origem. Sem conexão a partir do ponto:
+   aviso "Sem conexão a partir daqui". */
+var edVFL=null;
+function edFmtDbm(v){return Number(v).toFixed(2).replace(".",",")+" dBm"}
+function edVFLPowerText(x,y,pw,anchor){return '<text x="'+x+'" y="'+y+'" font-size="10" font-weight="bold" text-anchor="'+(anchor||"middle")+'" fill="#e5484d" pointer-events="none" style="paint-order:stroke" stroke="#fff" stroke-width="3">'+esc(edFmtDbm(pw))+'</text>'}
+function edVFLKey(src){return src.kind==="fiber"?("f:"+src.cableId+":"+src.fiber):(src.kind==="in"?("i:"+src.nodeId):("o:"+src.nodeId+":"+src.out))}
+function edVFLKeyPos(key){
+  var g=edFusGeom;if(!g)return null;
+  var p=key.split(":");
+  if(p[0]==="f")return edFusSrcPos({kind:"fiber",cableId:p[1],fiber:+p[2]});
+  if(p[0]==="i"){var s=g.splitters.find(function(x){return x.node.id===p[1]});return s?s.input:null}
+  if(p[0]==="o")return edFusSrcPos({kind:"out",nodeId:p[1],out:+p[2]});
+  return null;
+}
+function edVFLConnected(src){
+  if(!edE)return false;
+  if(src.kind==="fiber")return edSplices().some(function(s){return s.kind==="fiber"&&s.cableId===src.cableId&&s.fiber===src.fiber});
+  if(src.kind==="in")return edSplices().some(function(s){return s.toId===src.nodeId});
+  return edSplices().some(function(s){return s.toId===src.nodeId})||edSplices().some(function(s){return s.kind==="out"&&s.fromId===src.nodeId&&s.fromOut===src.out});
+}
+function edVFLPortLabel(key){
+  var p=key.split(":");
+  if(p[0]==="f"){var c=edBoxCables(edE).find(function(x){return x.id===p[1]});return "Fibra "+p[2]+" do "+(c?c.name:"cabo")}
+  var n=(edE.diagram.nodes||[]).find(function(x){return x.id===p[1]});
+  if(p[0]==="i")return "Entrada do "+(n?edSplitterLabel(n):"splitter");
+  var info=n?edOutLoss(n,+p[2]):{pct:null,loss:0};
+  return "Saída "+p[2]+" do "+(n?edSplitterLabel(n):"splitter")+(info.pct!=null?(" · "+info.pct+"%"):"");
+}
+function edVFLCompute(){
+  if(!edE||!edVFL||!edVFL.src)return null;
+  var origin=edVFLKey(edVFL.src);
+  if(!edVFLKeyPos(origin))return null;
+  var adj={};
+  function addEdge(a,b,loss,meta,downAB,fus,split){
+    (adj[a]=adj[a]||[]).push({to:b,loss:loss,fus:fus||0,split:split||0,down:downAB,meta:meta});
+    (adj[b]=adj[b]||[]).push({to:a,loss:loss,fus:fus||0,split:split||0,down:!downAB,meta:meta});
+  }
+  edSplices().forEach(function(sp){
+    var fl=edFusTypeLossNum(sp.type);
+    if(sp.kind==="fiber")addEdge("f:"+sp.cableId+":"+sp.fiber,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
+    else addEdge("o:"+sp.fromId+":"+sp.fromOut,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
+  });
+  (edE.diagram.nodes||[]).filter(function(n){return n.kind==="splitter"}).forEach(function(n){
+    var outs=edSplitterOuts(n);
+    for(var k=1;k<=outs;k++){var ol=edOutLoss(n,k).loss;addEdge("i:"+n.id,"o:"+n.id+":"+k,ol,{kind:"internal",node:n,out:k},true,0,ol)}
+  });
+  var dir=edVFL.dir||"ambos",srcPw=+edVFL.power||0;
+  var best={};best[origin]={loss:0,fus:0,split:0,prev:null,edge:null};
+  var open=[origin];
+  while(open.length){
+    open.sort(function(a,b){return best[a].loss-best[b].loss});
+    var cur=open.shift();
+    (adj[cur]||[]).forEach(function(e){
+      if(dir==="baixo"&&!e.down)return;
+      if(dir==="cima"&&e.down)return;
+      var nl=best[cur].loss+e.loss;
+      if(!best[e.to]||nl<best[e.to].loss-1e-9){
+        best[e.to]={loss:nl,fus:best[cur].fus+e.fus,split:best[cur].split+e.split,prev:cur,edge:e};
+        if(open.indexOf(e.to)<0)open.push(e.to);
+      }
+    });
+  }
+  var ports={},edges=[],seenEdge={};
+  Object.keys(best).forEach(function(key){
+    var b=best[key];
+    ports[key]={power:srcPw-b.loss,fus:b.fus,split:b.split};
+    if(b.prev){
+      var ek=[key,b.prev].sort().join("|");
+      if(!seenEdge[ek]){
+        seenEdge[ek]=true;
+        var a=edVFLKeyPos(b.prev),c=edVFLKeyPos(key);
+        if(a&&c)edges.push({ax:a.x,ay:a.y,bx:c.x,by:c.y});
+      }
+    }
+  });
+  return {origin:origin,ports:ports,edges:edges,srcPw:srcPw};
+}
+function edVFLUpdateBar(){
+  var box=document.getElementById("edVFLBox");if(!box)return;
+  box.style.display=edVFL?"flex":"none";
+  document.getElementById("edAddVFL").classList.toggle("on",!!edVFL);
+  if(!edVFL)return;
+  var dirEl=document.getElementById("vflDir"),pwEl=document.getElementById("vflPower");
+  if(dirEl&&dirEl.value!==edVFL.dir)dirEl.value=edVFL.dir;
+  if(pwEl&&document.activeElement!==pwEl&&String(pwEl.value)!==String(edVFL.power))pwEl.value=edVFL.power;
+  var info=document.getElementById("vflInfo");if(!info)return;
+  var tr=(edVFL.src)?edVFLCompute():null;
+  if(edVFL.inspect&&tr&&tr.ports[edVFL.inspect]){
+    var pp=tr.ports[edVFL.inspect];
+    info.innerHTML="<b>"+esc(edVFLPortLabel(edVFL.inspect))+"</b> · <b>"+esc(edFmtDbm(pp.power))+"</b><br><span style='color:#64748b'>Fonte +"+esc(edFmtDbm(tr.srcPw))+" − fusões "+esc(fmtDb(pp.fus.toFixed(2)))+" dB − splitter "+esc(fmtDb(pp.split.toFixed(2)))+" dB · cabo 0,00 dB · conectores 0,00 dB</span>";
+    return;
+  }
+  if(edVFL.src&&tr){
+    var nLit=Object.keys(tr.ports).length;
+    info.innerHTML="Origem: <b>"+esc(edVFLPortLabel(tr.origin))+"</b> · <b>+"+esc(edFmtDbm(tr.srcPw))+"</b><br><span style='color:#64748b'>"+nLit+" ponto(s) aceso(s) — clique num ponto aceso para ver a potência dele.</span>";
+    return;
+  }
+  info.textContent="Clique numa fibra, entrada ou saída para acender a luz.";
+}
+function edVFLStop(){
+  edVFL=null;
+  var box=document.getElementById("edVFLBox");if(box)box.style.display="none";
+  document.getElementById("edAddVFL").classList.remove("on");
+  edRender();
+  toast("VFL desligado.");
+}
 function edFusSelSources(){
   var out=[];
   Object.keys(edFusSelSet).forEach(function(k){
@@ -2346,8 +2517,8 @@ function edFusStrokeFinish(){
       }
     });
   });
-  var end=pts[pts.length-1],target=null;
-  g.splitters.forEach(function(sp){if(Math.hypot(end[0]-sp.input.x,end[1]-sp.input.y)<30)target=sp.node.id});
+  var end=pts[pts.length-1];
+  var target=edFusDropTarget({x:end[0],y:end[1]});
   if(target&&crossed.length){
     var ok=0;
     crossed.forEach(function(src){if(edFusConnect(src,target,true))ok++});
@@ -2375,6 +2546,11 @@ function edFusHint(){
   var el=document.getElementById("edFusHint");if(!el)return;
   if(edTab!=="fus"){el.style.display="none";return}
   el.style.display="block";
+  if(edVFL){
+    el.innerHTML="<b>🔦 VFL ligado</b> — clique numa fibra, entrada ou saída para acender a luz a partir dali; clique num ponto já aceso para ver a potência dele. <b>Esc</b> ou o botão VFL desliga."+'<div class="row"><button class="btn small" id="fhVFLoff" type="button">Desligar VFL</button></div>';
+    document.getElementById("fhVFLoff").addEventListener("click",function(){edVFLStop()});
+    return;
+  }
   var linkId=edFusSelLinkId();
   if(linkId){
     var sp=edSplices().find(function(x){return x.id===linkId});
@@ -2404,7 +2580,9 @@ function edRenderFus(){
   if(!edE)return;
   edFusPrune();
   var g=edFusLayout();
-  var w=660/edFusZoom,h=g.contentH/edFusZoom;
+  var vflTrace=(edVFL&&edVFL.src)?edVFLCompute():null;
+  if(edVFL&&edVFL.src&&!vflTrace){edVFL.src=null;edVFL.inspect=null}
+  var w=g.contentW/edFusZoom,h=g.contentH/edFusZoom;
   var s='<svg id="edSvg" viewBox="0 0 '+w+" "+h+'" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Gerenciar fusões da caixa" style="background:#fbfcfe">';
   s+='<defs><pattern id="edgrid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#e6ebf1" stroke-width="1"/></pattern></defs>';
   s+='<rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#edgrid)"/>';
@@ -2437,28 +2615,49 @@ function edRenderFus(){
       if(sel)s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#ff6a00" stroke-width="2.5" pointer-events="none"/>';
       s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="9.5" fill="'+col+'" stroke="#fff" stroke-width="1.5" data-fiber="'+c.id+":"+d.n+'" style="cursor:pointer"/>';
       s+='<text x="'+d.x+'" y="'+(d.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="'+edFusTextOn(col)+'" pointer-events="none">'+d.n+'</text>';
+      var fLit=vflTrace?vflTrace.ports["f:"+c.id+":"+d.n]:null;
+      if(fLit){s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(d.x-14,d.y+3.5,fLit.power,"end")}
     });
     s+='</g>';
   });
   g.splitters.forEach(function(sp){
     var n=sp.node;
     s+='<g><rect x="'+sp.x+'" y="'+sp.y+'" width="'+sp.w+'" height="'+sp.h+'" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>';
-    s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+22)+'" font-size="14" font-weight="bold" fill="#17202b" pointer-events="none">'+esc(edSplitterLabel(n))+'</text>';
-    s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+40)+'" font-size="11" fill="#64748b" pointer-events="none">Entrada à esquerda · saídas à direita</text>';
+    var spUnbal=edUnbalEntry(n);
+    s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+22)+'" font-size="14" font-weight="bold" fill="#17202b" pointer-events="none">'+esc(edSplitterLabel(n))+(spUnbal?"":(" · "+fmtDb(edOutLoss(n,1).loss)+" dB"))+'</text>';
+    s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+40)+'" font-size="11" fill="#64748b" pointer-events="none">'+(spUnbal?("Deriv. "+fmtDb(spUnbal.tap)+" dB · Pass. "+fmtDb(spUnbal.thru)+" dB"):"Entrada à esquerda · saídas à direita")+'</text>';
     if(sp.outputs.length){
       var f0=sp.outputs[0],f1=sp.outputs[sp.outputs.length-1];
       s+='<line x1="'+sp.input.x+'" y1="'+sp.input.y+'" x2="'+f0.x+'" y2="'+f0.y+'" stroke="#94a3b8" stroke-width="1.5" pointer-events="none"/>';
       if(sp.outputs.length>1)s+='<line x1="'+sp.input.x+'" y1="'+sp.input.y+'" x2="'+f1.x+'" y2="'+f1.y+'" stroke="#94a3b8" stroke-width="1.5" pointer-events="none"/>';
     }
-    s+='<circle cx="'+sp.input.x+'" cy="'+sp.input.y+'" r="15" fill="rgba(0,0,0,0)" data-in="'+n.id+'" style="cursor:pointer"/>';
+    s+='<circle cx="'+sp.input.x+'" cy="'+sp.input.y+'" r="26" fill="rgba(0,0,0,0)" data-in="'+n.id+'" style="cursor:pointer"/>';
     s+='<circle cx="'+sp.input.x+'" cy="'+sp.input.y+'" r="8" fill="#111827" pointer-events="none"/>';
     s+='<text x="'+sp.input.x+'" y="'+(sp.input.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="#fff" pointer-events="none">1</text>';
+    if(vflTrace&&vflTrace.ports["i:"+n.id]){s+='<circle cx="'+sp.input.x+'" cy="'+sp.input.y+'" r="13" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(sp.input.x+16,sp.input.y+3.5,vflTrace.ports["i:"+n.id].power,"start")}
     sp.outputs.forEach(function(o){
       var used=edSplices().some(function(sp2){return sp2.kind==="out"&&sp2.fromId===n.id&&sp2.fromOut===o.n});
       var sel=!!edFusSelSet["o:"+n.id+":"+o.n];
+      var oInfo=edOutLoss(n,o.n);
+      var oLit=vflTrace?vflTrace.ports["o:"+n.id+":"+o.n]:null;
+      var oTitle="Saída "+o.n+" do "+edSplitterLabel(n)+(oInfo.pct!=null?(" · "+oInfo.pct+"% · -"+fmtDb(oInfo.loss)+" dB"):(" · -"+fmtDb(oInfo.loss)+" dB"));
       if(sel)s+='<rect x="'+(o.x-11)+'" y="'+(o.y-11)+'" width="22" height="22" rx="4" fill="none" stroke="#ff6a00" stroke-width="2.5" pointer-events="none"/>';
-      s+='<rect x="'+(o.x-8)+'" y="'+(o.y-8)+'" width="16" height="16" rx="3" fill="'+(used?"#15803d":"#22c55e")+'" stroke="#15803d" data-out="'+n.id+":"+o.n+'" style="cursor:pointer"/>';
-      s+='<text x="'+o.x+'" y="'+(o.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="#fff" pointer-events="none">'+o.n+'</text>';
+      if(spUnbal){
+        var black=o.n===1;
+        s+='<g><title>'+esc(oTitle)+'</title>';
+        s+='<circle cx="'+o.x+'" cy="'+o.y+'" r="10" fill="'+(black?"#111827":"#ffffff")+'" stroke="#111827" stroke-width="1.5" data-out="'+n.id+":"+o.n+'" style="cursor:pointer"/>';
+        s+='<text x="'+o.x+'" y="'+(o.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="'+(black?"#fff":"#111827")+'" pointer-events="none">'+o.n+'</text>';
+        s+='<text x="'+(o.x+14)+'" y="'+(o.y+3.5)+'" font-size="10.5" font-weight="bold" fill="#17202b" pointer-events="none">'+o.n+' · '+oInfo.pct+'% · -'+fmtDb(oInfo.loss)+' dB'+(oLit?' <tspan fill="#e5484d">· '+esc(edFmtDbm(oLit.power))+'</tspan>':"")+'</text>';
+        if(oLit)s+='<circle cx="'+o.x+'" cy="'+o.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';
+        s+='</g>';
+      }else{
+        s+='<g><title>'+esc(oTitle)+'</title>';
+        s+='<rect x="'+(o.x-8)+'" y="'+(o.y-8)+'" width="16" height="16" rx="3" fill="'+(used?"#15803d":"#22c55e")+'" stroke="#15803d" data-out="'+n.id+":"+o.n+'" style="cursor:pointer"/>';
+        s+='<text x="'+o.x+'" y="'+(o.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="#fff" pointer-events="none">'+o.n+'</text>';
+        if(oLit)s+=edVFLPowerText(o.x+12,o.y+3.5,oLit.power,"start");
+        if(oLit)s+='<rect x="'+(o.x-11)+'" y="'+(o.y-11)+'" width="22" height="22" rx="4" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';
+        s+='</g>';
+      }
     });
     s+='</g>';
   });
@@ -2474,18 +2673,37 @@ function edRenderFus(){
     s+='<circle cx="'+a.x+'" cy="'+a.y+'" r="4" fill="'+col+'" pointer-events="none"/><circle cx="'+b.x+'" cy="'+b.y+'" r="4" fill="'+col+'" pointer-events="none"/>';
     s+='<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="rgba(0,0,0,0)" stroke-width="16" data-link="'+sp.id+'" style="pointer-events:stroke"/>';
   });
+  if(vflTrace)vflTrace.edges.forEach(function(e2){
+    s+='<line x1="'+e2.ax+'" y1="'+e2.ay+'" x2="'+e2.bx+'" y2="'+e2.by+'" stroke="#e5484d" stroke-width="6" stroke-linecap="round" pointer-events="none"/>';
+    s+='<circle cx="'+e2.ax+'" cy="'+e2.ay+'" r="4" fill="#e5484d" pointer-events="none"/><circle cx="'+e2.bx+'" cy="'+e2.by+'" r="4" fill="#e5484d" pointer-events="none"/>';
+  });
   if(edFusDrag){
     var sp0=edFusSrcPos(edFusDrag.src);
-    if(sp0)s+='<line x1="'+sp0.x+'" y1="'+sp0.y+'" x2="'+edFusDrag.cx+'" y2="'+edFusDrag.cy+'" stroke="'+(edFusDrag.src.kind==="fiber"?edFusFiberColor(edFusDrag.src.fiber):"#111827")+'" stroke-width="3" stroke-dasharray="7 5" pointer-events="none"/><circle cx="'+edFusDrag.cx+'" cy="'+edFusDrag.cy+'" r="6" fill="none" stroke="#17202b" stroke-width="2" pointer-events="none"/>';
+    if(sp0)s+='<line id="edDragLine" x1="'+sp0.x+'" y1="'+sp0.y+'" x2="'+edFusDrag.cx+'" y2="'+edFusDrag.cy+'" stroke="'+(edFusDrag.src.kind==="fiber"?edFusFiberColor(edFusDrag.src.fiber):"#111827")+'" stroke-width="3" stroke-dasharray="7 5" pointer-events="none"/><circle id="edDragDot" cx="'+edFusDrag.cx+'" cy="'+edFusDrag.cy+'" r="6" fill="none" stroke="#17202b" stroke-width="2" pointer-events="none"/>';
   }
   if(edFusStroke&&edFusStroke.pts.length>1){
-    s+='<polyline points="'+edFusStroke.pts.map(function(pt){return pt[0]+","+pt[1]}).join(" ")+'" fill="none" stroke="#ff6a00" stroke-width="3" stroke-dasharray="6 4" pointer-events="none"/>';
+    s+='<polyline id="edStrokeLine" points="'+edFusStroke.pts.map(function(pt){return pt[0]+","+pt[1]}).join(" ")+'" fill="none" stroke="#ff6a00" stroke-width="3" stroke-dasharray="6 4" pointer-events="none"/>';
   }
   s+="</svg>";
   document.getElementById("edCanvas").innerHTML=s;
   document.getElementById("edLoss").textContent="Gerenciar fusões · Fusões: "+edFusCount()+(g.cables.length?" · "+g.cables.length+" cabo(s) ligado(s)":" · nenhum cabo ligado");
   edFusHint();
+  edVFLUpdateBar();
   bindFusSvg();
+}
+/* Alvo de soltura da fibra: o ponto preto de entrada (raio 45) ou
+   qualquer lugar dentro do retângulo do splitter (a entrada dele). */
+function edFusDropTarget(p){
+  var g=edFusGeom;if(!g)return null;
+  var best=null,bd=1e9;
+  g.splitters.forEach(function(sp){
+    var d=Math.hypot(p.x-sp.input.x,p.y-sp.input.y);
+    if(d<bd){bd=d;best=sp.node.id}
+  });
+  if(best&&bd<45)return best;
+  var hit=null;
+  g.splitters.forEach(function(sp){if(p.x>=sp.x-6&&p.x<=sp.x+sp.w+6&&p.y>=sp.y-6&&p.y<=sp.y+sp.h+6)hit=sp.node.id});
+  return hit;
 }
 function bindFusSvg(){
   var svg=document.getElementById("edSvg");if(!svg)return;
@@ -2496,6 +2714,24 @@ function bindFusSvg(){
     var oEl=t.closest?t.closest("[data-out]"):null;
     var iEl=t.closest?t.closest("[data-in]"):null;
     var lEl=t.closest?t.closest("[data-link]"):null;
+    if(edVFL){
+      var vsrc=null;
+      if(fEl){var fp=fEl.dataset.fiber.split(":");vsrc={kind:"fiber",cableId:fp[0],fiber:+fp[1]}}
+      else if(oEl){var op=oEl.dataset.out.split(":");vsrc={kind:"out",nodeId:op[0],out:+op[1]}}
+      else if(iEl){vsrc={kind:"in",nodeId:iEl.dataset.in}}
+      if(vsrc){
+        if(!edVFLConnected(vsrc)){toast("Sem conexão a partir daqui — ligue a fibra ou a saída a um splitter primeiro.");return}
+        var vkey=edVFLKey(vsrc);
+        var vtr=edVFLCompute();
+        if(vtr&&vtr.ports[vkey]){edVFL.inspect=vkey;edRender();return}
+        edVFL.src=vsrc;edVFL.inspect=null;
+        edRender();
+        var vtr2=edVFLCompute();
+        if(vtr2)toast("VFL aceso em "+edVFLPortLabel(vtr2.origin)+" — "+Object.keys(vtr2.ports).length+" ponto(s) no caminho.");
+        return;
+      }
+      return;
+    }
     if(fEl||oEl){
       var src;
       if(fEl){var fp=fEl.dataset.fiber.split(":");src={kind:"fiber",cableId:fp[0],fiber:+fp[1]}}
@@ -2506,18 +2742,22 @@ function bindFusSvg(){
         edRender();return;
       }
       edFusDrag={src:src,x0:p.x,y0:p.y,cx:p.x,cy:p.y,moved:false};
-      try{svg.setPointerCapture(ev.pointerId)}catch(err){}
       edFusSelSet={};edFusSelSet[key]=src;
       edRenderSoft();
+      /* Capturar o ponteiro DEPOIS do redesenho: capturar antes e
+         redesenhar destrói o svg capturado e o navegador pode perder
+         o pointerup — o arrastar "não conectava" no Chrome. */
+      try{var svg2=document.getElementById("edSvg");if(svg2&&svg2.setPointerCapture)svg2.setPointerCapture(ev.pointerId)}catch(err){}
       return;
     }
     if(iEl){
       var srcs=edFusSelSources();
       if(srcs.length){
         var ok=0;
-        srcs.forEach(function(s2){if(edFusConnect(s2,iEl.dataset.in,true))ok++});
-        if(ok)toast(ok+" fusão(ões) criada(s).");
-        edFusSelSet={};edRender();
+        srcs.forEach(function(s2){if(edFusConnect(s2,iEl.dataset.in,srcs.length>1))ok++});
+        if(ok){edFusSelSet={};toast(ok+" fusão(ões) criada(s).")}
+        else if(srcs.length>1)toast("Nenhuma fusão criada — a entrada já está ocupada ou a fibra já está ligada.");
+        edRender();
       }else{
         toast("Selecione uma fibra (ou arraste-a) e clique aqui para ligar.");
       }
@@ -2528,8 +2768,9 @@ function bindFusSvg(){
     }
     if(edFusTool){
       edFusStroke={pts:[[Math.round(p.x),Math.round(p.y)]]};
-      try{svg.setPointerCapture(ev.pointerId)}catch(err){}
-      edRenderSoft();return;
+      edRenderSoft();
+      try{var svg3=document.getElementById("edSvg");if(svg3&&svg3.setPointerCapture)svg3.setPointerCapture(ev.pointerId)}catch(err){}
+      return;
     }
     if(Object.keys(edFusSelSet).length){edFusSelSet={};edRender()}
   });
@@ -2538,10 +2779,17 @@ function bindFusSvg(){
     if(edFusDrag){
       edFusDrag.cx=p.x;edFusDrag.cy=p.y;
       if(Math.hypot(p.x-edFusDrag.x0,p.y-edFusDrag.y0)>6)edFusDrag.moved=true;
-      edRenderSoft();
+      /* Atualiza só a linha do arrastar, sem redesenhar o svg:
+         redesenhar a cada movimento destrói o svg sob o ponteiro e
+         pode perder o pointerup no Chrome. */
+      var dl=document.getElementById("edDragLine"),dd=document.getElementById("edDragDot");
+      if(dl){dl.setAttribute("x2",p.x);dl.setAttribute("y2",p.y);if(dd){dd.setAttribute("cx",p.x);dd.setAttribute("cy",p.y)}}
+      else edRenderSoft();
     }else if(edFusStroke){
       edFusStroke.pts.push([Math.round(p.x),Math.round(p.y)]);
-      edRenderSoft();
+      var sl=document.getElementById("edStrokeLine");
+      if(sl)sl.setAttribute("points",edFusStroke.pts.map(function(pt){return pt[0]+","+pt[1]}).join(" "));
+      else edRenderSoft();
     }
   });
   svg.addEventListener("pointerup",function(ev){
@@ -2549,9 +2797,9 @@ function bindFusSvg(){
       var d=edFusDrag;edFusDrag=null;
       if(d.moved){
         var p=svgPoint(svg,ev);
-        var g=edFusGeom,target=null;
-        if(g)g.splitters.forEach(function(sp){if(Math.hypot(p.x-sp.input.x,p.y-sp.input.y)<30)target=sp.node.id});
+        var target=edFusDropTarget(p);
         if(target){edFusConnect(d.src,target);edFusSelSet={}}
+        else toast("Solte a fibra sobre o ponto preto de entrada do splitter (ou sobre o splitter).");
       }
       edRender();return;
     }
@@ -2582,8 +2830,8 @@ function edSaveDraft(exitAfter){
   if(!edE)return;
   edE.name=val("edName")||edE.name;
   edE.status=document.getElementById("edStatus").value;
-  var firstSplitter=edE.diagram.nodes.find(function(n){return n.kind==="splitter"&&n.ratio});
-  if(firstSplitter&&ED_SPLIT[firstSplitter.ratio]){edE.splitter=firstSplitter.ratio;syncPorts(edE)}
+  var firstSplitter=edE.diagram.nodes.find(function(n){return n.kind==="splitter"&&n.ratio&&!edUnbalEntry(n)&&ED_SPLIT[n.ratio]});
+  if(firstSplitter){edE.splitter=firstSplitter.ratio;syncPorts(edE)}
   edFusSyncList();
   hist(edE,"Diagrama salvo ("+edE.diagram.nodes.length+" itens · atenuação "+fmtDb(edTotalLoss().toFixed(2))+" dB)");
   save();renderAll();
@@ -2601,7 +2849,7 @@ function openBoxEditor(e){
   edE=e;ensureDiagram(e);closePanel();
   edSel=null;edSelSet={};edUndo=[];edRedo=[];edOTDR=false;edView={x:0,y:0,w:1000,h:600};
   edSnapshot=JSON.stringify({diagram:e.diagram,splices:e.splices||[],name:e.name,status:e.status,splitter:e.splitter});
-  edTab="fus";edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null;edFusUndo=[];edFusRedo=[];
+  edTab="fus";edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null;edFusUndo=[];edFusRedo=[];edVFL=null;
   edFusPrune();
   hist(e,"Abriu o editor da caixa");save();
   document.getElementById("boxEditor").classList.add("open");
@@ -2614,7 +2862,7 @@ function closeBoxEditor(keep){
     try{var s=JSON.parse(edSnapshot);edE.diagram=s.diagram;edE.splices=s.splices||[];edE.name=s.name;edE.status=s.status;edE.splitter=s.splitter;syncPorts(edE);save();renderAll()}catch(err){}
   }
   document.getElementById("boxEditor").classList.remove("open");
-  edE=null;
+  edVFL=null;edE=null;
 }
 document.getElementById("edClose").addEventListener("click",function(){closeBoxEditor(false)});
 document.getElementById("edApply").addEventListener("click",function(){edSaveDraft(false)});
@@ -2678,7 +2926,7 @@ document.getElementById("edAddSplitter").addEventListener("click",function(){
   document.getElementById("spOk").addEventListener("click",function(){
     closeModal();
     if(mode==="bal"){var r=val("sp_ratio");edAddNode({id:uid(),kind:"splitter",label:"Splitter "+r,sub:fmtDb(ED_SPLIT[r])+" dB",loss:ED_SPLIT[r],ratio:r})}
-    else{var u=ED_UNBAL.find(function(x){return x[0]===val("sp_uratio")})||ED_UNBAL[6];edAddNode({id:uid(),kind:"splitter",label:"Splitter 1:2 "+u[0],sub:"Deriv. "+fmtDb(u[1])+" dB · Pass. "+fmtDb(u[2])+" dB",loss:u[1],ratio:"1:2"})}
+    else{var u=ED_UNBAL.find(function(x){return x[0]===val("sp_uratio")})||ED_UNBAL.find(function(x){return x[0]==="10/90"});edAddNode({id:uid(),kind:"splitter",label:"Splitter 1:2 "+u[0],sub:"Deriv. "+fmtDb(u[1])+" dB · Pass. "+fmtDb(u[2])+" dB",loss:u[1],ratio:"1:2",unbal:u[0]})}
   });
 });
 document.getElementById("edAddFusao").addEventListener("click",function(){
@@ -2703,11 +2951,23 @@ document.getElementById("edAddNota").addEventListener("click",function(){
   openChooser("Adicionar Nota",'<div class="f"><label>Texto da nota</label><textarea id="nt_text" placeholder="Ex.: Fibra 3 reservada para expansão"></textarea></div><div class="actions"><button class="btn primary" id="ntOk">Adicionar nota</button><button class="btn" onclick="closeModal()">Cancelar</button></div>');
   document.getElementById("ntOk").addEventListener("click",function(){var t=val("nt_text");if(!t){toast("Escreva a nota.");return}closeModal();edAddNode({id:uid(),kind:"nota",label:t.slice(0,24),sub:t.slice(0,30),loss:0})});
 });
+/* Botão 🔦 VFL liga/desliga o teste de luz em "Gerenciar fusões" (o VFL
+   antigo, que só adicionava um nó no Diagrama, não acendia nada).
+   Sentido e potência da fonte ficam no painel ao lado. */
 document.getElementById("edAddVFL").addEventListener("click",function(){
   if(!edE)return;
-  openChooser("Adicionar VFL",'<div class="f"><label>Sentido do teste</label><select id="vfl_dir"><option value="ambos">Dois sentidos</option><option value="cima">Só pra cima</option><option value="baixo">Só pra baixo</option></select></div><div class="actions"><button class="btn primary" id="vflOk">Adicionar VFL</button><button class="btn" onclick="closeModal()">Cancelar</button></div>');
-  document.getElementById("vflOk").addEventListener("click",function(){var d=val("vfl_dir");closeModal();edAddNode({id:uid(),kind:"vfl",label:"VFL",sub:d==="ambos"?"Dois sentidos":(d==="cima"?"Só pra cima":"Só pra baixo"),loss:0})});
+  if(edVFL){edVFLStop();return}
+  if(edTab!=="fus")setEdTab("fus");
+  edVFL={src:null,inspect:null,dir:"ambos",power:+(S.settings.oltPower||5)};
+  edFusSelSet={};edFusTool=null;
+  edRender();
+  toast("VFL ligado — clique numa fibra, entrada ou saída para acender a luz.");
 });
+document.getElementById("vflDir").addEventListener("change",function(){if(!edVFL)return;edVFL.dir=this.value;edVFL.inspect=null;edRender()});
+document.getElementById("vflPower").addEventListener("change",function(){if(!edVFL)return;var v=parseFloat(this.value);edVFL.power=isNaN(v)?5:v;edRender()});
+document.getElementById("vflPower").addEventListener("input",function(){if(!edVFL)return;var v=parseFloat(this.value);if(!isNaN(v)){edVFL.power=v;edRender()}});
+document.getElementById("vflClear").addEventListener("click",function(){if(!edVFL)return;edVFL.src=null;edVFL.inspect=null;edRender();toast("Origem do VFL limpa — clique num ponto para acender a partir dele.")});
+document.getElementById("vflOff").addEventListener("click",function(){edVFLStop()});
 document.getElementById("edOTDR").addEventListener("click",function(){
   if(!edE)return;
   edOTDR=!edOTDR;this.classList.toggle("on",edOTDR);edRender();
@@ -2719,7 +2979,7 @@ document.addEventListener("keydown",function(ev){
   if(document.getElementById("modal").classList.contains("open"))return;
   var tag=(ev.target.tagName||"").toLowerCase();
   var typing=tag==="input"||tag==="textarea"||tag==="select";
-  if(ev.key==="Escape"){if(edTab==="fus"&&(edFusDrag||edFusStroke||edFusTool||Object.keys(edFusSelSet).length)){edFusDrag=null;edFusStroke=null;edFusTool=null;edFusSelSet={};edRender();return}closeBoxEditor(false);return}
+  if(ev.key==="Escape"){if(edVFL){edVFLStop();return}if(edTab==="fus"&&(edFusDrag||edFusStroke||edFusTool||Object.keys(edFusSelSet).length)){edFusDrag=null;edFusStroke=null;edFusTool=null;edFusSelSet={};edRender();return}closeBoxEditor(false);return}
   if(typing)return;
   var k=ev.key.toLowerCase();
   if((ev.ctrlKey||ev.metaKey)&&k==="s"){ev.preventDefault();edSaveDraft(false)}
