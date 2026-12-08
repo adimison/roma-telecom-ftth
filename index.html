@@ -5599,12 +5599,24 @@ applyOrg();
    <p class="note" id="au_li_msg" style="text-align:center;min-height:18px"></p>
     <div id="au_notfound">
       <p style="color:#b91c1c;font-weight:800">Essa conta não existe neste aparelho.</p>
-      <p class="note">Ela pode ter sido criada no computador ou no celular. Baixe as contas da nuvem ou crie a conta aqui.</p>
-      <button class="btn small" id="au_dl2" type="button">Baixar contas da nuvem</button>
+      <p class="note">Ela pode ter sido criada no computador ou no celular. Baixe os seus dados da nuvem ou crie a conta aqui.</p>
+      <button class="btn small" id="au_dl2" type="button">Baixar meus dados da nuvem</button>
       <button class="btn small" id="au_create_here" type="button">Criar conta aqui</button>
     </div>
     <button class="btn primary block" id="au_login" type="button">Entrar no sistema</button>
-    <button class="btn small" id="au_download" type="button" style="display:none;margin:10px auto 0">Baixar contas da nuvem</button>
+    <button class="btn small" id="au_download" type="button" style="display:none;margin:10px auto 0">Baixar dados da nuvem</button>
+    <button class="btn small" id="au_link_new" type="button" style="display:block;margin:10px auto 0">📲 Estou em outro aparelho — baixar meus dados da nuvem</button>
+    <div id="au_cloud_link" style="display:none;margin-top:14px;border:1px solid #bfd9f2;background:#f2f8ff;border-radius:12px;padding:12px">
+      <b style="font-size:13.5px">Baixar meus dados da nuvem</b>
+      <p class="note" style="margin:6px 0">No outro aparelho (computador ou celular onde você já usa o sistema), copie o token em <b>Configurações → Nuvem (GitHub)</b> e cole aqui <b>uma só vez</b>. O aplicativo baixa a sua conta e todos os dados (projetos, POPs, CTOs, cabos, clientes e fusões) e já entra direto. Depois disso, este aparelho fica vinculado: nas próximas vezes você entra só com e-mail e senha.</p>
+      <p class="note" style="margin:6px 0">O token é só a chave da nuvem — <b>não é a sua senha de entrada</b>. Ele fica guardado somente neste aparelho e nunca vai para o código do aplicativo nem para dentro dos dados.</p>
+      <div id="au_cloud_token_row">
+        <div class="f"><label>Token do GitHub (cole aqui)</label><div class="cl-tokenrow"><input id="au_cloud_token" type="password" autocomplete="off" placeholder="github_pat_..."><button class="btn small" id="au_cloud_show" type="button">Mostrar</button></div></div>
+      </div>
+      <p class="note" id="au_cloud_token_ok" style="display:none;margin:6px 0">A nuvem já está configurada neste aparelho — não precisa colar o token de novo.</p>
+      <p class="note" id="au_cloud_msg" style="text-align:center;min-height:18px"></p>
+      <div class="actions" style="justify-content:center"><button class="btn primary" id="au_cloud_go" type="button">Baixar dados e entrar</button><button class="btn small" id="au_cloud_cancel" type="button">Cancelar</button></div>
+    </div>
     <p class="note" id="au_local_count" style="text-align:center;margin:8px 0 0"></p>
     <p class="note" id="au_cloud_status" style="text-align:center;margin:4px 0 0"></p>
   </div>
@@ -5617,7 +5629,7 @@ applyOrg();
    <button class="btn primary block" id="au_create" type="button">Criar conta e entrar</button>
    <p class="note" id="au_keep" style="text-align:center"></p>
   </div>
-  <p class="note" style="text-align:center;margin:12px 0 0">A nuvem (GitHub) é configurada depois, dentro do sistema, em <b>Configurações → Nuvem (GitHub)</b>. Sem nuvem, os dados ficam só neste aparelho.</p>
+  <p class="note" style="text-align:center;margin:12px 0 0">A nuvem (GitHub) também pode ser configurada depois, dentro do sistema, em <b>Configurações → Nuvem (GitHub)</b>. Sem nuvem, os dados ficam só neste aparelho. Em outro aparelho, toque em “Baixar meus dados da nuvem” acima e cole o token uma vez.</p>
   <p class="note" style="text-align:center;margin:6px 0 0">Sua senha é guardada como código (hash SHA-256), nunca em texto claro.</p>
   <p class="note" style="text-align:center;margin:6px 0 0">Atenção: esta conta é só deste site. Ela é diferente da conta do outro aplicativo (o Space Roma Telecom FTTH) — se você criou a conta lá, crie aqui também, com o mesmo e-mail e senha se quiser.</p>
  </div>
@@ -5691,7 +5703,7 @@ function refreshAuthUI(){
   var c=document.getElementById("au_local_count");
   if(c){var a=authAccounts();c.textContent=a.length?("Contas neste aparelho: "+a.length+" \u2014 "+a.map(function(x){return x.email}).join(", ")):"Nenhuma conta neste aparelho ainda."}
   var cs=document.getElementById("au_cloud_status");
-  if(cs){var hasT=!!(window.ftthHasCloudToken&&window.ftthHasCloudToken());cs.textContent=hasT?"Nuvem configurada \u2014 a conta criada aqui chega ao outro aparelho.":"Conta salva s\u00f3 neste aparelho \u2014 configure a nuvem em Configura\u00e7\u00f5es \u2192 Nuvem (GitHub) para usar a mesma conta no celular."}
+  if(cs){var hasT=!!(window.ftthHasCloudToken&&window.ftthHasCloudToken());cs.textContent=hasT?"Nuvem configurada \u2014 a conta e os dados criados aqui chegam ao outro aparelho.":"Conta salva s\u00f3 neste aparelho. Para usar a mesma conta em outro aparelho, toque em \u201cBaixar meus dados da nuvem\u201d abaixo e cole o token uma vez."}
   var dl=document.getElementById("au_download");
   if(dl)dl.style.display=(window.ftthHasCloudToken&&window.ftthHasCloudToken())?"block":"none";
 }
@@ -5768,33 +5780,65 @@ function authBind(){
   var tin=document.getElementById("au_tab_in"),tup=document.getElementById("au_tab_up");
   if(tin)tin.addEventListener("click",function(){authSetTab("in")});
   if(tup)tup.addEventListener("click",function(){authSetTab("up")});
+  /* Valida o login com o e-mail e a senha digitados. `fromCloud` só muda a
+     mensagem de boas-vindas, quando a conta/dados vieram da nuvem agora. */
+  function doLogin(em,pw,fromCloud,msgId){
+    var mid=msgId||"au_li_msg";
+    var r=authLogin(em,pw);
+    if(!r.ok){
+      authShowError(mid,r.msg);
+      var nf=document.getElementById("au_notfound");
+      if(nf&&/n\u00e3o encontrada|n\u00e3o existe/i.test(r.msg))nf.style.display="block";
+      if(window.refreshAuthUI)window.refreshAuthUI();
+      return false;
+    }
+    authClearError("au_li_msg");authClearError("au_cloud_msg");
+    var nfOk=document.getElementById("au_notfound");if(nfOk)nfOk.style.display="none";
+    var cl=document.getElementById("au_cloud_link");if(cl)cl.style.display="none";
+    var tok=document.getElementById("au_cloud_token");if(tok)tok.value="";
+    hideLogin();
+    toast(fromCloud?"Bem-vindo(a), "+r.acc.name+"! Seus dados foram baixados da nuvem e este aparelho ficou vinculado.":"Bem-vindo(a), "+r.acc.name+"!");
+    return true;
+  }
+  /* Antes de validar o login, baixa da nuvem a conta E todos os dados
+     (projetos, POPs, CTOs, cabos, clientes, fusões), quando há token salvo.
+     `strict` (fluxo "Baixar meus dados da nuvem"): se o download falhar,
+     mostra o erro do download em vez de tentar o login local — num aparelho
+     novo a conta nem existe localmente, e "conta não encontrada" confundiria.
+     Sem `strict` (botão Entrar normal): se o download falhar, tenta o login
+     local mesmo assim, como antes. */
+  function loginAfterCloud(em,pw,opt){
+    opt=opt||{};
+    var mid=opt.msgId||"au_li_msg";
+    var m=document.getElementById(mid);
+    if(window.ftthHasCloudToken&&window.ftthHasCloudToken()&&window.ftthCloudDownloadAll){
+      if(m){m.textContent=opt.waiting||"Baixando seus dados da nuvem\u2026";m.classList.remove("auth-err")}
+      window.ftthCloudDownloadAll().then(function(res){
+        if(window.refreshAuthUI)window.refreshAuthUI();
+        if(res&&res.added)toast(res.added+" conta(s) baixada(s) da nuvem.");
+        if(m)m.textContent="";
+        doLogin(em,pw,!!(res&&(res.appliedData||res.added)),mid);
+      }).catch(function(err){
+        if(m)m.textContent="";
+        var msg=(err&&err.message)||"Não foi possível baixar da nuvem.";
+        if(/401/.test(msg)){
+          msg="Token inválido ou expirado. Copie o token de novo no outro aparelho, em Configurações → Nuvem (GitHub), e cole aqui.";
+          /* Token errado não serve para nada: apaga o que foi colado para o
+             usuário poder colar de novo, em vez de travar no mesmo erro. */
+          if(opt.strict&&window.ftthCloudClearToken){window.ftthCloudClearToken();if(window.refreshAuthUI)window.refreshAuthUI();var bx=document.getElementById("au_cloud_link");if(bx&&bx.style.display!=="none")showCloudLink();}
+        }
+        else if(/404/.test(msg))msg="Nenhum dado encontrado na nuvem. Confira se o token é do repositório roma-telecom-dados e se o outro aparelho já sincronizou pelo menos uma vez.";
+        if(opt.strict)authShowError(mid,msg);
+        else doLogin(em,pw,false,mid);
+      });
+    }else if(opt.strict){
+      authShowError(mid,"Nuvem não configurada neste aparelho. Cole o token do GitHub para baixar os seus dados.");
+    }else doLogin(em,pw,false,mid);
+  }
   var bL=document.getElementById("au_login");
   if(bL)bL.addEventListener("click",function(){
     var em=val("au_li_email"),pw=document.getElementById("au_li_pass").value;
-    function doLogin(){
-      var r=authLogin(em,pw);
-      if(!r.ok){
-        authShowError("au_li_msg",r.msg);
-        var nf=document.getElementById("au_notfound");
-        if(nf&&/n\u00e3o encontrada|n\u00e3o existe/i.test(r.msg))nf.style.display="block";
-        if(window.refreshAuthUI)window.refreshAuthUI();
-        return;
-      }
-      authClearError("au_li_msg");
-      var nfOk=document.getElementById("au_notfound");if(nfOk)nfOk.style.display="none";
-      hideLogin();toast("Bem-vindo(a), "+r.acc.name+"!");
-    }
-    /* Com token, a conta pode existir na nuvem mas ainda não neste aparelho:
-       baixa e junta as contas da nuvem ANTES de validar o login. */
-    if(window.ftthHasCloudToken&&window.ftthHasCloudToken()&&window.ftthCloudDownload){
-      var m=document.getElementById("au_li_msg");
-      if(m){m.textContent="Baixando as contas da nuvem\u2026";m.classList.remove("auth-err")}
-      window.ftthCloudDownload().then(function(res){
-        if(window.refreshAuthUI)window.refreshAuthUI();
-        if(res&&res.added)toast(res.added+" conta(s) baixada(s) da nuvem.");
-        doLogin();
-      }).catch(function(){doLogin()});
-    }else doLogin();
+    loginAfterCloud(em,pw,{});
   });
   var bC=document.getElementById("au_create");
   if(bC)bC.addEventListener("click",function(){
@@ -5807,22 +5851,63 @@ function authBind(){
     authClearError("au_up_msg");
     hideLogin();toast((window.ftthHasCloudToken&&window.ftthHasCloudToken())?"Conta criada e enviada para a nuvem. Bem-vindo(a), "+r.acc.name+"!":"Conta criada só neste aparelho. Bem-vindo(a), "+r.acc.name+"! Configure a nuvem em Configurações → Nuvem para usar no celular.");
   });
+  /* "Baixar meus dados da nuvem": abre o quadro onde o usuário cola o token
+     uma vez (o campo do token só aparece quando este aparelho ainda não tem
+     token salvo). O download traz conta + todos os dados e já entra direto. */
+  function showCloudLink(){
+    var box=document.getElementById("au_cloud_link");if(!box)return;
+    var hasT=!!(window.ftthHasCloudToken&&window.ftthHasCloudToken());
+    var row=document.getElementById("au_cloud_token_row");
+    var ok=document.getElementById("au_cloud_token_ok");
+    if(row)row.style.display=hasT?"none":"block";
+    if(ok)ok.style.display=hasT?"block":"none";
+    var m=document.getElementById("au_cloud_msg");if(m){m.textContent="";m.classList.remove("auth-err")}
+    var nf=document.getElementById("au_notfound");if(nf)nf.style.display="none";
+    box.style.display="block";
+    if(!hasT){var t=document.getElementById("au_cloud_token");if(t)t.focus()}
+  }
+  function hideCloudLink(){var box=document.getElementById("au_cloud_link");if(box)box.style.display="none"}
+  var bLink=document.getElementById("au_link_new");if(bLink)bLink.addEventListener("click",showCloudLink);
+  var bCancel=document.getElementById("au_cloud_cancel");if(bCancel)bCancel.addEventListener("click",hideCloudLink);
+  var bShow=document.getElementById("au_cloud_show");
+  if(bShow)bShow.addEventListener("click",function(){
+    var t=document.getElementById("au_cloud_token");if(!t)return;
+    var pw=t.type==="password";t.type=pw?"text":"password";bShow.textContent=pw?"Ocultar":"Mostrar";
+  });
+  var bGo=document.getElementById("au_cloud_go");
+  if(bGo)bGo.addEventListener("click",function(){
+    var em=val("au_li_email"),pw=document.getElementById("au_li_pass").value;
+    if(!em||!pw){authShowError("au_cloud_msg","Digite o e-mail e a senha da sua conta nos campos acima, antes de baixar.");return}
+    if(!(window.ftthHasCloudToken&&window.ftthHasCloudToken())){
+      var tok=val("au_cloud_token");
+      if(!tok){authShowError("au_cloud_msg","Cole o token do GitHub. Ele está no outro aparelho, em Configurações → Nuvem (GitHub) — toque em “Copiar” ao lado do token.");return}
+      if(!window.ftthCloudSetToken||!window.ftthCloudSetToken(tok)){authShowError("au_cloud_msg","Não foi possível guardar o token neste aparelho. Tente de novo.");return}
+      if(window.refreshAuthUI)window.refreshAuthUI();
+    }
+    loginAfterCloud(em,pw,{strict:true,msgId:"au_cloud_msg",waiting:"Baixando sua conta e todos os dados da nuvem\u2026"});
+  });
   function dlAccounts(){
-    if(!window.ftthCloudDownload){toast("Configure a nuvem primeiro em Configurações → Nuvem (GitHub).");return}
-    var m=document.getElementById("au_li_msg");if(m){m.textContent="Baixando as contas da nuvem…";m.classList.remove("auth-err")}
-    window.ftthCloudDownload().then(function(res){
+    /* Botão "Baixar dados da nuvem" (só aparece com token salvo): baixa
+       conta + dados e, se o e-mail e a senha já estiverem digitados, entra
+       direto; senão, só baixa e avisa para digitar e entrar. */
+    var em=val("au_li_email"),pw=document.getElementById("au_li_pass").value;
+    if(em&&pw){loginAfterCloud(em,pw,{strict:true});return}
+    if(!window.ftthCloudDownloadAll){toast("Configure a nuvem primeiro em Configurações → Nuvem (GitHub).");return}
+    var m=document.getElementById("au_li_msg");if(m){m.textContent="Baixando seus dados da nuvem…";m.classList.remove("auth-err")}
+    window.ftthCloudDownloadAll().then(function(res){
       if(window.refreshAuthUI)window.refreshAuthUI();
       if(m)m.textContent="";
       var nfD=document.getElementById("au_notfound");if(nfD)nfD.style.display="none";
-      toast(res&&res.added?res.added+" conta(s) baixada(s) da nuvem. Agora tente entrar.":"Nenhuma conta nova na nuvem.");
+      toast(res&&res.added?res.added+" conta(s) baixada(s) da nuvem. Agora digite o e-mail e a senha e toque em Entrar.":"Dados da nuvem baixados. Agora digite o e-mail e a senha e toque em Entrar.");
       if(authLoggedIn())hideLogin();
-    }).catch(function(err){authShowError("au_li_msg",(err&&err.message)||"Não foi possível baixar as contas da nuvem.")});
+    }).catch(function(err){authShowError("au_li_msg",(err&&err.message)||"Não foi possível baixar os dados da nuvem.")});
   }
   var d1=document.getElementById("au_download");if(d1)d1.addEventListener("click",dlAccounts);
-  var d2=document.getElementById("au_dl2");if(d2)d2.addEventListener("click",dlAccounts);
+  var d2=document.getElementById("au_dl2");if(d2)d2.addEventListener("click",showCloudLink);
   var ch=document.getElementById("au_create_here");if(ch)ch.addEventListener("click",function(){authSetTab("up");var nf=document.getElementById("au_notfound");if(nf)nf.style.display="none";var e2=document.getElementById("au_up_email"),e1=document.getElementById("au_li_email");if(e2&&e1)e2.value=e1.value});
   function enterTo(btnId,ids){ids.forEach(function(id){var el=document.getElementById(id);if(el)el.addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();var b=document.getElementById(btnId);if(b)b.click()}})})}
   enterTo("au_login",["au_li_email","au_li_pass"]);
+  enterTo("au_cloud_go",["au_cloud_token"]);
   enterTo("au_create",["au_up_name","au_up_email","au_up_pass","au_up_pass2"]);
   var lo=document.getElementById("authLogout");
   if(lo)lo.addEventListener("click",authLogout);
@@ -5937,9 +6022,55 @@ window.ftthCloudDownload=function(){
     var added=merged.filter(function(a){return before.indexOf(authNormEmail(a.email))<0}).length;
     S.accounts=merged;_origSave();
     try{renderAuthBox()}catch(e){}
+    /* Conta criada neste aparelho antes de a nuvem existir: entrou na
+       mescla local, mas ainda não está no arquivo da nuvem — marca para
+       enviar (sai assim que a nuvem ficar pronta, ou agora se já estiver). */
+    var cloudAccs=Array.isArray(res.data.accounts)?res.data.accounts:[];
+    var localOnly=merged.filter(function(a){return cloudAccs.map(function(c){return authNormEmail(c.email)}).indexOf(authNormEmail(a.email))<0});
+    if(localOnly.length){cloudDirty=true;if(cloudReady&&!cloudHold)cloudPush()}
     return {added:added};
   });
 };
+/* Aparelho novo: o usuário cola o token UMA vez na tela de login. O token
+   fica guardado só neste aparelho (localStorage roma_ftth_cloud_v1) e nunca
+   vai para o código do aplicativo nem para o dados.json. */
+window.ftthCloudSetToken=function(tok){
+  tok=String(tok||"").trim();
+  if(!tok)return false;
+  CFG.token=tok;cfgSave();
+  cloudReady=false;cloudHold=false;
+  return true;
+};
+/* Token inválido ou expirado: apaga o token guardado para o usuário poder
+   colar um token novo, em vez de travar sempre no mesmo erro. */
+window.ftthCloudClearToken=function(){
+  CFG.token="";cfgSave();
+  cloudReady=false;cloudHold=false;
+};
+/* Baixa da nuvem a conta E todos os dados (projetos, POPs, CTOs, cabos,
+   clientes, fusões) e aplica neste aparelho. Usado no login: num aparelho
+   novo, conta e dados chegam juntos; num aparelho já vinculado, o download
+   acontece sozinho antes de validar o login. */
+window.ftthCloudDownloadAll=function(){
+  if(!hasToken())return Promise.reject(new Error("Nuvem não configurada neste aparelho."));
+  return ghGetFile().then(function(res){
+    if(res.missing||!res.data)return {added:0,appliedData:false,missing:true};
+    var before=(authAccounts()||[]).map(function(a){return authNormEmail(a.email)});
+    var cloudAccs=Array.isArray(res.data.accounts)?res.data.accounts:[];
+    applyCloudData(res.data);
+    var after=authAccounts();
+    var added=after.filter(function(a){return before.indexOf(authNormEmail(a.email))<0}).length;
+    /* Conta criada neste aparelho antes de a nuvem existir: entrou na
+       mescla local, mas ainda não está no arquivo da nuvem — envia agora. */
+    var localOnly=after.filter(function(a){return cloudAccs.map(function(c){return authNormEmail(c.email)}).indexOf(authNormEmail(a.email))<0});
+    cloudReady=true;cloudHold=false;
+    CFG.lastSync=new Date().toISOString();cfgSave();
+    setStatus("ok","Sincronizado");
+    if(localOnly.length){cloudDirty=true;cloudPush()}
+    return {added:added,appliedData:true};
+  });
+};
+window.ftthCloudActivate=function(quiet){cloudActivate(!!quiet)};
 function normalizeState(d){
   if(!d||!d.projects||!d.projects.length)throw new Error("O arquivo de dados da nuvem está vazio ou incompleto. Os dados deste aparelho não foram alterados.");
   ["elements","cables","areas","otdr","folders","pendencias","users","team","apiTokens","accounts"].forEach(function(k){if(!Array.isArray(d[k]))d[k]=[]});
@@ -5975,13 +6106,16 @@ function cloudActivate(quiet){
       setStatus("pending","Nuvem conectada — enviando os dados deste aparelho…");
       cloudPush();
     }else{
+      var cloudAccs=Array.isArray(res.data.accounts)?res.data.accounts:[];
+      var localOnly=(authAccounts()||[]).filter(function(a){return cloudAccs.map(function(c){return authNormEmail(c.email)}).indexOf(authNormEmail(a.email))<0});
       applyCloudData(res.data);
       CFG.lastSync=new Date().toISOString();cfgSave();
       setStatus("ok","Sincronizado");
       if(!quiet)toast("Dados da nuvem carregados.");
-      /* Conta criada durante o download: estava pendente e nunca saía.
-         Agora o envio acontece assim que a nuvem fica pronta. */
-      if(cloudDirty)cloudPush();
+      /* Conta criada durante o download, ou antes de a nuvem existir:
+         estava pendente e nunca saía. Agora o envio acontece assim que
+         a nuvem fica pronta. */
+      if(cloudDirty||localOnly.length)cloudPush();
     }
   }).catch(function(err){
     cloudHold=false;cloudReady=false;
@@ -5996,7 +6130,7 @@ window.renderCloudSection=function(box){
   box.innerHTML=
    '<h3 style="margin:16px 0 4px;font-size:15px">☁️ Nuvem (GitHub)</h3>'+
    (configured?"":'<p class="note" style="border:1px solid #f5d9a8;background:#fffaf0;border-radius:10px;padding:9px 12px">⚠ A nuvem ainda não está configurada: por enquanto os dados ficam salvos <b>só neste aparelho</b>. Configure o token abaixo para salvar no GitHub e abrir o sistema em qualquer aparelho com os mesmos dados.</p>')+
-   '<p class="note">Os dados da rede (projetos, CTOs, CEOs, POPs, postes, cabos e clientes) são salvos no arquivo <b>'+esc(CFG.file||"dados.json")+'</b> do repositório <b>privado</b> no seu GitHub. O que você faz no computador aparece no celular e vice-versa. Os dados ficam no repositório privado — nunca no repositório público do aplicativo.</p>'+
+   '<p class="note">Os dados da rede (projetos, CTOs, CEOs, POPs, postes, cabos e clientes) e a sua conta são salvos no arquivo <b>'+esc(CFG.file||"dados.json")+'</b> do repositório <b>privado</b> no seu GitHub. O que você faz no computador aparece no celular e vice-versa. Os dados ficam no repositório privado — nunca no repositório público do aplicativo.</p>'+
    '<div class="f"><label>Token do GitHub</label><div class="cl-tokenrow"><input id="cl_token" type="password" autocomplete="off" placeholder="github_pat_..." value="'+esc(CFG.token||"")+'"><button class="btn small" id="cl_show" type="button">Mostrar</button><button class="btn small" id="cl_copy" type="button">Copiar</button></div></div>'+
    '<div class="frow"><div class="f"><label>Repositório</label><input id="cl_repo" value="'+esc(CFG.repo||"")+'"></div>'+
    '<div class="f"><label>Branch</label><input id="cl_branch" value="'+esc(CFG.branch||"main")+'"></div></div>'+
@@ -6004,7 +6138,8 @@ window.renderCloudSection=function(box){
    '<div class="cl-status'+(cloudStatusKind==="ok"?" ok":cloudStatusKind==="error"?" error":"")+'" id="cl_status">'+esc(cloudStatusMsg||(configured?"Nuvem configurada neste aparelho.":"Nuvem não configurada."))+'</div>'+
    '<p class="note" id="cl_last" style="margin:6px 0 0">Última sincronização: '+fmtSync(CFG.lastSync)+'</p>'+
    '<div class="actions"><button class="btn" id="cl_test" type="button">Testar conexão</button><button class="btn primary" id="cl_sync" type="button">Sincronizar agora</button></div>'+
-   '<div class="wl-steps"><b style="font-size:13.5px">O que é esse token?</b><p class="note" style="margin:6px 0">É uma senha do GitHub feita só para este aplicativo ler e gravar os seus dados. Ele fica guardado <b>somente neste aparelho</b> — nunca vai para o código do aplicativo nem para dentro do repositório.</p><b style="font-size:13.5px">Como criar o token:</b><ol><li>Abra <b>github.com</b> e entre na sua conta.</li><li>Avatar → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b>.</li><li><b>Generate new token</b>: nome “Roma FTTH”, acesso somente ao repositório <b>roma-telecom-dados</b>.</li><li>Em Permissions, marque <b>Contents: Read and write</b>, gere o token e cole no campo acima.</li></ol><p class="note" style="margin:0">Ao abrir o aplicativo, os dados da nuvem são baixados automaticamente. A cada alteração, o envio é feito sozinho depois de alguns segundos.</p></div>';
+   '<div class="wl-steps"><b style="font-size:13.5px">O que é esse token?</b><p class="note" style="margin:6px 0">É uma senha do GitHub feita só para este aplicativo ler e gravar os seus dados. Ele fica guardado <b>somente neste aparelho</b> — nunca vai para o código do aplicativo nem para dentro do repositório.</p><b style="font-size:13.5px">Como criar o token:</b><ol><li>Abra <b>github.com</b> e entre na sua conta.</li><li>Avatar → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b>.</li><li><b>Generate new token</b>: nome “Roma FTTH”, acesso somente ao repositório <b>roma-telecom-dados</b>.</li><li>Em Permissions, marque <b>Contents: Read and write</b>, gere o token e cole no campo acima.</li></ol><p class="note" style="margin:0">Ao abrir o aplicativo, os dados da nuvem são baixados automaticamente. A cada alteração, o envio é feito sozinho depois de alguns segundos.</p></div>'+
+   '<div class="wl-steps" style="margin-top:10px"><b style="font-size:13.5px">Usar o sistema em outro aparelho</b><p class="note" style="margin:6px 0">A sua conta e todos os dados viajam juntos na nuvem. Para entrar em outro computador ou celular:</p><ol><li>Abra o aplicativo no outro aparelho.</li><li>Na tela de login, toque em <b>“Baixar meus dados da nuvem”</b>.</li><li>Cole o token abaixo <b>uma só vez</b> (toque em <b>Copiar</b> ao lado do token) e toque em <b>“Baixar dados e entrar”</b>.</li></ol><p class="note" style="margin:0">Depois disso o outro aparelho fica vinculado: nas próximas vezes você entra só com e-mail e senha, sem colar o token de novo. O token é só a chave da nuvem — <b>não é a sua senha de entrada</b>.</p></div>';
   function readFields(){
     var t=document.getElementById("cl_token"),r=document.getElementById("cl_repo"),b=document.getElementById("cl_branch"),f=document.getElementById("cl_file");
     if(t)CFG.token=t.value.trim();
