@@ -1136,9 +1136,33 @@ function showPower(pref){
   showView("potencia");
 }
 var prefillPower={};
+/* Caminho real até um cliente: CTO (pela porta vinculada ou pela fusão
+   saída -> fibra do drop dele), saída, cabo drop e nº de fusões. */
+function powerPathForClient(name){
+  if(!name)return null;
+  var cl=els().find(function(e){return e.type==="cliente"&&(e.name===name||e.id===name)});
+  if(!cl)return null;
+  var cto=null,portN=0,outN=0,cab=null;
+  els().filter(function(e){return e.type==="cto"}).forEach(function(c){
+    (c.ports||[]).forEach(function(p){if(p.clientId===cl.id&&!cto){cto=c;portN=p.n}});
+    (c.splices||[]).forEach(function(sp){
+      if(sp.toKind==="fiber"){
+        var cb=cabs().find(function(x){return x.id===sp.toCableId});
+        if(cb&&(cb.links||[]).indexOf(cl.id)>=0){cto=c;outN=sp.fromOut;cab=cb}
+      }
+    });
+  });
+  if(!cto){
+    var cb2=cabs().find(function(c){return (c.links||[]).indexOf(cl.id)>=0});
+    if(cb2){cab=cb2;cto=els().find(function(e){return e.type==="cto"&&(cb2.links||[]).indexOf(e.id)>=0})||null}
+  }
+  return {client:cl,cto:cto,portN:portN,outN:outN,cable:cab};
+}
 function renderPower(){
   var ctos=els().filter(function(e){return e.type==="cto"});
   var defCto=prefillPower.cto||ctos[0];
+  var cliPath=prefillPower.cliente?powerPathForClient(prefillPower.cliente):null;
+  if(cliPath&&cliPath.cto)defCto=cliPath.cto;
   var html='<p class="note">Cálculo do orçamento óptico da OLT até a ONU do cliente. Faixa saudável na ONU: <b>-8 a -27 dBm</b> (GPON classe B+).</p>'+
   '<div class="frow"><div class="f"><label>Potência da OLT (dBm)</label><input id="p_olt" type="number" step="0.1" value="'+(S.settings.oltPower||5)+'"></div>'+
   '<div class="f"><label>Distância total (km)</label><input id="p_dist" type="number" step="0.1" value="3.5"></div></div>'+
@@ -1147,6 +1171,7 @@ function renderPower(){
   '<div class="frow"><div class="f"><label>Conectores (0,5 dB cada)</label><input id="p_conn" type="number" value="4"></div>'+
   '<div class="f"><label>Fusões (0,05 dB cada)</label><input id="p_fus" type="number" value="'+((defCto&&(defCto.fusions||[]).length)||6)+'"></div></div>'+
   (prefillPower.cliente?'<p><span class="badge orange">Cliente: '+esc(prefillPower.cliente)+"</span></p>":"")+
+  (cliPath?(cliPath.cto?(cliPath.cable?('<p class="note">Caminho até o cliente: <b>'+esc(cliPath.cto.name)+'</b>'+(cliPath.cto.splitter?(' · Splitter '+esc(cliPath.cto.splitter)):'')+(cliPath.outN?(' · saída '+cliPath.outN):(cliPath.portN?(' · porta '+cliPath.portN):''))+(cliPath.cable?(' → <b>'+esc(cliPath.cable.name)+'</b>'):'')+' → <b>'+esc(cliPath.client.name)+'</b> · fusões no caminho: <b>'+((cliPath.cto.fusions||[]).length)+'</b> (já no campo Fusões abaixo).</p>'):('<p class="note">Caminho até o cliente: <b>'+esc(cliPath.cto.name)+'</b>'+(cliPath.portN?(' · porta '+cliPath.portN):'')+' → <b>'+esc(cliPath.client.name)+'</b><br><b style="color:#b45309">⚠ Sem cabo drop entre a CTO e o cliente</b> — lance o cabo drop CTO → cliente no mapa e ligue a saída do splitter na fibra dele; o cálculo acima ainda não reflete o caminho real.</p>')):('<p class="note"><b style="color:#b45309">⚠ Cliente sem CTO/cabo drop vinculado</b> — vincule o cliente a uma porta da CTO e lance o cabo drop CTO → cliente no mapa; só então o cálculo reflete o caminho real até ele.</p>')):"")+
   '<div class="actions"><button class="btn primary" id="pCalc">Calcular</button></div><div class="result" id="pResult"></div>';
   openPanel("Cálculo de Potência Óptica",html);
   document.getElementById("pCalc").addEventListener("click",function(){
@@ -2191,7 +2216,10 @@ function edRenderSoft(){
    na fibra. A fusão conta como fusão normal (0,02 dB padrão), aparece na
    lista de fusões da caixa e o VFL atravessa o cabo até a próxima caixa —
    o cálculo do VFL usa as fusões de TODAS as caixas do projeto, porque a
-   fibra do cabo é o mesmo ponto físico nas duas pontas. */
+   fibra do cabo é o mesmo ponto físico nas duas pontas.
+   O mesmo vale para o drop do CLIENTE (CTO → cliente, 1 fibra): a saída
+   liga na fibra dele, a porta do splitter fica vinculada ao cliente e o
+   VFL atravessa o drop até a ONU, mostrando o dBm no cliente. */
 var edTab="fus";
 var edFusZoom=1;
 var edFusSelSet={};
@@ -2214,6 +2242,52 @@ function edCableDir(c,boxId){
   var other=edCableOther(c,boxId);
   if(!other)return "";
   return (idx>0?"← ":"→ ")+other.name;
+}
+/* Cliente na ponta de um cabo: o elemento do tipo "cliente" entre os
+   links do cabo (o drop CTO -> cliente). É ele que recebe a luz da
+   saída do splitter ligada na fibra desse cabo. */
+function edCableClient(c){
+  if(!c)return null;
+  var id=(c.links||[]).find(function(x){var e=S.elements.find(function(y){return y.id===x});return e&&e.type==="cliente"});
+  return id?S.elements.find(function(x){return x.id===id}):null;
+}
+/* Quando a saída N liga na fibra do drop de um cliente, a porta N da
+   CTO passa a ser desse cliente (é a mesma porta do splitter) — salvo
+   junto com a fusão, para a ocupação e o Cálculo de Potência acharem o
+   caminho até o cliente. Só preenche porta livre (ou a do mesmo
+   cliente); nunca tira outro cliente da porta. */
+function edLinkClientPort(cableId,outN){
+  if(!edE||!edE.ports)return;
+  var c=cabs().find(function(x){return x.id===cableId});
+  var cl=edCableClient(c);
+  if(!cl)return;
+  if((edE.ports||[]).some(function(p){return p.clientId===cl.id}))return;
+  while(edE.ports.length<outN)edE.ports.push({n:edE.ports.length+1,clientId:""});
+  var p=edE.ports[outN-1];
+  if(p&&!p.clientId)p.clientId=cl.id;
+}
+function edUnlinkClientPort(cableId,outN){
+  if(!edE||!edE.ports)return;
+  var c=cabs().find(function(x){return x.id===cableId});
+  var cl=edCableClient(c);
+  if(!cl)return;
+  if(edSplices().some(function(sp){return sp.toKind==="fiber"&&sp.toCableId===cableId}))return;
+  var p=edE.ports[outN-1];
+  if(p&&p.clientId===cl.id)p.clientId="";
+}
+/* Clientes vinculados a portas desta CTO sem cabo drop no mapa: sem o
+   cabo, a fibra deles não existe aqui e a saída não tem onde ligar. */
+function edClientsWithoutDrop(){
+  if(!edE)return [];
+  var out=[];
+  (edE.ports||[]).forEach(function(p){
+    if(!p.clientId)return;
+    var cl=S.elements.find(function(x){return x.id===p.clientId});
+    if(!cl)return;
+    var has=cabs().some(function(c){return (c.links||[]).indexOf(edE.id)>=0&&(c.links||[]).indexOf(cl.id)>=0});
+    if(!has&&out.indexOf(cl.name)<0)out.push(cl.name);
+  });
+  return out;
 }
 function edSplices(){if(!edE)return [];if(!Array.isArray(edE.splices))edE.splices=[];return edE.splices}
 function edFusPrune(){
@@ -2323,7 +2397,8 @@ function edFusLayout(){
     var h=58+fibers*22+12;
     var dots=[];
     for(var f=1;f<=fibers;f++)dots.push({n:f,x:200,y:y+52+(f-1)*22});
-    g.cables.push({cable:c,other:edCableOther(c,edE.id),dir:edCableDir(c,edE.id),x:16,y:y,w:200,h:h,dots:dots});
+    var cli=edCableClient(c);
+    g.cables.push({cable:c,other:edCableOther(c,edE.id),dir:edCableDir(c,edE.id),x:16,y:y,w:200,h:h,dots:dots,client:cli,clientPos:cli&&dots.length?{x:246,y:dots[0].y}:null});
     y+=h+16;
   });
   var cablesH=y;
@@ -2373,6 +2448,7 @@ function edFusConnect(src,to,quiet){
     edFusPushUndo();
     var sp={id:uid(),kind:"out",cableId:"",fiber:0,fromId:src.nodeId,fromOut:src.out,toKind:"fiber",toCableId:tgt.cableId,toFiber:tgt.fiber,toId:"",type:(edFusTool&&edFusTool.type)||"padrao"};
     edSplices().push(sp);
+    edLinkClientPort(tgt.cableId,src.out);
     edFusSyncList();
     edRender();
     if(!quiet)toast("Fusão criada: "+edFusSpliceDesc(sp)+" → "+edFusTargetDesc(sp)+".");
@@ -2400,6 +2476,7 @@ function edFusDisconnect(id){
   edFusPushUndo();
   var sp=edSplices()[i];
   edSplices().splice(i,1);
+  if(sp.toKind==="fiber")edUnlinkClientPort(sp.toCableId,sp.fromOut);
   edFusSelSet={};
   edFusSyncList();
   edRender();
@@ -2442,6 +2519,7 @@ function edVFLKeyPos(key){
   if(p[0]==="f")return edFusSrcPos({kind:"fiber",cableId:p[1],fiber:+p[2]});
   if(p[0]==="i"){var s=g.splitters.find(function(x){return x.node.id===p[1]});return s?s.input:null}
   if(p[0]==="o")return edFusSrcPos({kind:"out",nodeId:p[1],out:+p[2]});
+  if(p[0]==="c"){var cc=g.cables.find(function(x){return x.client&&x.client.id===p[1]});return cc&&cc.clientPos?{x:cc.clientPos.x,y:cc.clientPos.y}:null}
   return null;
 }
 function edVFLConnected(src){
@@ -2456,6 +2534,7 @@ function edVFLConnected(src){
 function edVFLPortLabel(key){
   var p=key.split(":");
   if(p[0]==="f"){var c=edBoxCables(edE).find(function(x){return x.id===p[1]})||cabs().find(function(x){return x.id===p[1]});return "Fibra "+p[2]+" do "+(c?c.name:"cabo")}
+  if(p[0]==="c"){var cl=S.elements.find(function(x){return x.id===p[1]});return cl?("ONU do "+cl.name):"ONU do cliente"}
   var found=edFindNodeGlobal(p[1]);
   var n=found?found.node:null;
   var where=(found&&found.box&&found.box!==edE)?" ("+found.box.name+")":"";
@@ -2486,6 +2565,15 @@ function edVFLCompute(){
     if(sp.kind==="fiber")addEdge("f:"+sp.cableId+":"+sp.fiber,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
     else if(sp.toKind==="fiber")addEdge("o:"+sp.fromId+":"+sp.fromOut,"f:"+sp.toCableId+":"+sp.toFiber,fl,{kind:"splice",sp:sp},true,fl,0);
     else addEdge("o:"+sp.fromId+":"+sp.fromOut,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
+  });
+  /* A fibra do drop termina na ONU do cliente: cada fibra de um cabo
+     cuja outra ponta é um cliente liga nele (0 dB — mesma convenção do
+     cabo entre caixas). Só fibras acesas propagam, então só o cliente
+     cuja fibra recebeu luz da saída aparece aceso. */
+  cabs().forEach(function(cb){
+    var cl=edCableClient(cb);
+    if(!cl)return;
+    for(var cf=1;cf<=(cb.fibers||0);cf++)addEdge("f:"+cb.id+":"+cf,"c:"+cl.id,0,{kind:"client",client:cl},true,0,0);
   });
   edAllBoxes().forEach(function(b){
     (b.diagram&&b.diagram.nodes||[]).filter(function(n){return n.kind==="splitter"}).forEach(function(n){
@@ -2542,7 +2630,7 @@ function edVFLUpdateBar(){
   if(edVFL.src&&tr){
     var nLit=Object.keys(tr.ports).length;
     var other={};
-    Object.keys(tr.ports).forEach(function(k){var p=k.split(":");if(p[0]==="i"||p[0]==="o"){var f=edFindNodeGlobal(p[1]);if(f&&f.box&&f.box!==edE)other[f.box.name]=1}});
+    Object.keys(tr.ports).forEach(function(k){var p=k.split(":");if(p[0]==="c"){var cl=S.elements.find(function(x){return x.id===p[1]});if(cl)other[cl.name]=1}else if(p[0]==="i"||p[0]==="o"){var f=edFindNodeGlobal(p[1]);if(f&&f.box&&f.box!==edE)other[f.box.name]=1}});
     var reach=Object.keys(other);
     info.innerHTML="Origem: <b>"+esc(edVFLPortLabel(tr.origin))+"</b> · <b>+"+esc(edFmtDbm(tr.srcPw))+"</b><br><span style='color:#64748b'>"+nLit+" ponto(s) aceso(s)"+(reach.length?" — a luz alcança "+esc(reach.join(", ")):"")+" — clique num ponto aceso para ver a potência dele.</span>";
     return;
@@ -2651,7 +2739,8 @@ function edFusHint(){
     document.getElementById("fhCancel").addEventListener("click",function(){edFusSelSet={};edRender()});
     return;
   }
-  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão.";
+  var noDrop=edClientsWithoutDrop();
+  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão."+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
 }
 function edRenderFus(){
   if(!edE)return;
@@ -2695,6 +2784,15 @@ function edRenderFus(){
       var fLit=vflTrace?vflTrace.ports["f:"+c.id+":"+d.n]:null;
       if(fLit){s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(d.x-14,d.y+3.5,fLit.power,"end")}
     });
+    if(cc.client&&cc.clientPos){
+      var cp=cc.clientPos;
+      var cLit=vflTrace?vflTrace.ports["c:"+cc.client.id]:null;
+      s+='<g><circle cx="'+cp.x+'" cy="'+cp.y+'" r="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" data-client="'+cc.client.id+'" style="cursor:pointer"><title>'+esc(cc.client.name)+' — ONU</title></circle>';
+      s+='<text x="'+cp.x+'" y="'+(cp.y+4)+'" font-size="11" text-anchor="middle" pointer-events="none">👤</text>';
+      s+='<text x="'+cp.x+'" y="'+(cp.y-15)+'" font-size="10.5" font-weight="bold" text-anchor="middle" fill="#2563eb" pointer-events="none">'+esc(String(cc.client.name).slice(0,20))+'</text>';
+      if(cLit){s+='<circle cx="'+cp.x+'" cy="'+cp.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(cp.x+16,cp.y+3.5,cLit.power,"start")}
+      s+='</g>';
+    }
     s+='</g>';
   });
   g.splitters.forEach(function(sp){
@@ -2799,6 +2897,14 @@ function bindFusSvg(){
     var iEl=t.closest?t.closest("[data-in]"):null;
     var lEl=t.closest?t.closest("[data-link]"):null;
     if(edVFL){
+      var cEl0=t.closest?t.closest("[data-client]"):null;
+      if(cEl0){
+        var ck="c:"+cEl0.dataset.client;
+        var tr0=edVFLCompute();
+        if(tr0&&tr0.ports[ck]){edVFL.inspect=ck;edRender();return}
+        toast("A luz ainda não chega a este cliente — ligue uma saída do splitter na fibra do drop dele.");
+        return;
+      }
       var vsrc=null;
       if(fEl){var fp=fEl.dataset.fiber.split(":");vsrc={kind:"fiber",cableId:fp[0],fiber:+fp[1]}}
       else if(oEl){var op=oEl.dataset.out.split(":");vsrc={kind:"out",nodeId:op[0],out:+op[1]}}
@@ -2814,6 +2920,13 @@ function bindFusSvg(){
         if(vtr2)toast("VFL aceso em "+edVFLPortLabel(vtr2.origin)+" — "+Object.keys(vtr2.ports).length+" ponto(s) no caminho.");
         return;
       }
+      return;
+    }
+    var cEl=t.closest?t.closest("[data-client]"):null;
+    if(cEl){
+      var cl2=S.elements.find(function(x){return x.id===cEl.dataset.client});
+      var fed=edSplices().find(function(sp){return sp.toKind==="fiber"&&(edCableClient(cabs().find(function(cb){return cb.id===sp.toCableId}))||{}).id===cEl.dataset.client});
+      toast(cl2?((fed?("Cliente "+cl2.name+" — recebe a luz da Saída "+fed.fromOut+"."):("Cliente "+cl2.name+" — sem fusão: ligue uma saída do splitter na fibra do drop dele."))):"Cliente não encontrado.");
       return;
     }
     if(fEl||oEl){
