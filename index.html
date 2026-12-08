@@ -571,6 +571,7 @@ svg text{font-family:inherit}
    </div>
    <h4>DIAGRAMA</h4>
    <button class="ebtn" id="edFit">▦ Ajustar à Grade</button>
+   <button class="ebtn" id="edOrganize" title="Rearranja cabos e splitters sem sobreposição e com o mínimo de cruzamentos — nenhuma ligação muda">▦ Organizar</button>
    <button class="ebtn" id="edUndo">↩ Desfazer</button>
    <button class="ebtn" id="edRedo">↪ Refazer</button>
    <button class="ebtn" id="edDelNode">🗑 Excluir item</button>
@@ -726,6 +727,50 @@ function cableLinksText(c){
   var names=c.links.map(function(id){var e=S.elements.find(function(x){return x.id===id});return e?e.name:null}).filter(Boolean);
   return names.length?names.join(" → "):"";
 }
+/* ---------- CABOS COM NOME DUPLICADO ----------
+   O motor de luz/VFL segue o ID interno do cabo (nunca o nome): a chave
+   do grafo é "f:<cableId>:<fibra>" e as fusões guardam cableId/toCableId.
+   Renomear um cabo nunca muda a luz. O problema dos nomes iguais é outro:
+   dois objetos-cabo distintos com o mesmo nome são indistinguíveis nas
+   listas, e o usuário vincula/fusiona o objeto errado — a luz entra num
+   cabo e a fusão está no outro, e o ramal morre sem dizer por quê.
+   Por isso: (a) o nome de um cabo novo nunca reusa um nome existente;
+   (b) criar/renomear para um nome já usado é bloqueado, com sugestão;
+   (c) todo lugar que lista cabos mostra nome · fibras · origem → destino
+   e, quando o nome é duplicado, o nº interno curto (#xxxx) do objeto. */
+function cableNameTaken(name,exceptId){
+  var n=String(name||"").trim().toLowerCase();
+  if(!n)return false;
+  return cabs().some(function(c){return c.id!==exceptId&&String(c.name||"").trim().toLowerCase()===n});
+}
+function cableSuggestName(base){
+  var b=String(base||"CABO").trim()||"CABO";
+  var m=b.match(/^(.*?)[\s\-_]*(\d+)$/);
+  var stem=m?m[1].replace(/[\s\-_]+$/,""):"CABO";
+  if(!stem)stem="CABO";
+  var num=m?+m[2]:0,cand;
+  do{num++;cand=stem+"-"+String(num).padStart(2,"0")}while(cableNameTaken(cand));
+  return cand;
+}
+function nextCableName(){
+  /* Maior CABO-NN já usado + 1 (não a contagem: excluir um cabo não pode
+     fazer o próximo reusar um nome existente). */
+  var max=0;
+  cabs().forEach(function(c){var m=String(c.name||"").match(/^CABO-(\d+)$/i);if(m)max=Math.max(max,+m[1])});
+  var cand="CABO-"+String(max+1).padStart(2,"0");
+  while(cableNameTaken(cand))cand=cableSuggestName(cand);
+  return cand;
+}
+function cableDupSuffix(c){
+  if(!c)return "";
+  var dup=cabs().some(function(x){return x.id!==c.id&&String(x.name||"").trim().toLowerCase()===String(c.name||"").trim().toLowerCase()});
+  return dup?(" · #"+String(c.id).slice(-4)):"";
+}
+function cableLabel(c){
+  if(!c)return "cabo";
+  var t=cableLinksText(c);
+  return c.name+" · "+(c.fibers||0)+"F"+(t?(" · "+t):"")+cableDupSuffix(c);
+}
 
 /* ============ MAPA — Esri World Street Map (rua) + Esri World Imagery (satélite); CARTO só como último fallback ============ */
 var CENTER=[-2.2448,-49.4955];
@@ -800,7 +845,7 @@ document.getElementById("layersClose").addEventListener("click",function(){setLa
 function renderTree(){
   var list=els();
   if(!list.length){document.getElementById("treeBody").innerHTML='<p class="note">Nenhum elemento neste projeto ainda. Use a barra de ferramentas no topo do mapa para adicionar.</p>';return}
-  document.getElementById("treeBody").innerHTML=list.map(function(e){return '<div class="titem"><span>'+typeIcon(e.type)+" "+esc(e.name)+'</span><button data-goto="'+e.id+'">Ver</button></div>'}).join("")+cabs().map(function(c){return '<div class="titem"><span>∿ '+esc(c.name)+' · '+esc(cableTypeLabel(c))+'</span><button data-gotocabo="'+c.id+'">Ver</button></div>'}).join("");
+  document.getElementById("treeBody").innerHTML=list.map(function(e){return '<div class="titem"><span>'+typeIcon(e.type)+" "+esc(e.name)+'</span><button data-goto="'+e.id+'">Ver</button></div>'}).join("")+cabs().map(function(c){return '<div class="titem"><span>∿ '+esc(cableLabel(c))+' · '+esc(cableTypeLabel(c))+'</span><button data-gotocabo="'+c.id+'">Ver</button></div>'}).join("");
   document.querySelectorAll("[data-goto]").forEach(function(b){b.addEventListener("click",function(){var e=els().find(function(x){return x.id===b.dataset.goto});if(e){map.setView([e.lat,e.lng],18);openElement(e.id)}})});
   document.querySelectorAll("[data-gotocabo]").forEach(function(b){b.addEventListener("click",function(){var c=cabs().find(function(x){return x.id===b.dataset.gotocabo});if(c&&c.points.length)map.setView(c.points[0],17)})});
 }
@@ -926,18 +971,28 @@ map.on("click",function(ev){
   if(tool==="area"){drawPts.push([lat,lng]);if(drawPoly)drawPoly.setLatLngs(drawPts);else drawPoly=L.polygon(drawPts,{color:"#ff6a00",weight:2,fillOpacity:.1}).addTo(map);return}
   createElement(tool,lat,lng);
 });
+/* Modal "Novo cabo": o nome sugerido nunca reusa um nome existente
+   (nextCableName) e, se o usuário digitar um nome já usado, o cadastro é
+   bloqueado e o modal reabre com um nome livre sugerido — dois cabos com
+   o mesmo nome confundem o vínculo no DIO e as fusões. */
+function openNewCableModal(pts,links,linkNames,suggestedName){
+  var typeOpts=Object.keys(CABLE_TYPES).map(function(k){return '<option value="'+k+'" '+(k===cableType?"selected":"")+">"+CABLE_TYPES[k].label+"</option>"}).join("");
+  var fibOpts=[1,6,12,24,32,36,48,72,144].map(function(n){return "<option "+(n===CABLE_TYPES[cableType].fibers?"selected":"")+">"+n+"</option>"}).join("");
+  openModal("Novo cabo",'<div class="f"><label>Nome do cabo</label><input id="m_name" value="'+esc(suggestedName||nextCableName())+'"></div><div class="frow"><div class="f"><label>Tipo de cabo</label><select id="m_ctype">'+typeOpts+'</select></div><div class="f"><label>Quantidade de fibras</label><select id="m_fibers">'+fibOpts+'</select></div></div>'+(linkNames.length?'<p class="note">Liga: <b>'+esc(linkNames.join(" → "))+'</b></p>':"")+'<p class="note">Comprimento calculado pelo trajeto: <b>'+fmtM(cableLen(pts))+'</b></p>',
+  function(){
+    var nm=val("m_name")||"Cabo";
+    if(cableNameTaken(nm)){var sug=cableSuggestName(nm);toast("⚠ Já existe um cabo com esse nome ("+nm+") — dois cabos com o mesmo nome confundem o vínculo no DIO e as fusões. Sugestão: "+sug+".");openNewCableModal(pts,links,linkNames,sug);return}
+    var k=val("m_ctype");var c={id:uid(),projectId:S.active,name:nm,fibers:+val("m_fibers"),ctype:k,color:CABLE_TYPES[k].color,points:pts,links:links};S.cables.push(c);save();renderAll();toast("Cabo criado: "+c.name+" · "+CABLE_TYPES[k].label+" ("+fmtM(cableLen(pts))+")")});
+  var ctSel=document.getElementById("m_ctype");
+  if(ctSel)ctSel.addEventListener("change",function(){var f=document.getElementById("m_fibers");if(f)f.value=String(CABLE_TYPES[ctSel.value].fibers)});
+}
 function finishDraw(){
   if(tool==="cabo"){
     if(drawPts.length<2){toast("Marque pelo menos 2 pontos para o cabo.");return}
     var pts=drawPts.slice();
     var links=drawEls.filter(Boolean);
     var linkNames=links.map(function(id){var e=S.elements.find(function(x){return x.id===id});return e?e.name:null}).filter(Boolean);
-    var typeOpts=Object.keys(CABLE_TYPES).map(function(k){return '<option value="'+k+'" '+(k===cableType?"selected":"")+">"+CABLE_TYPES[k].label+"</option>"}).join("");
-    var fibOpts=[1,6,12,24,32,36,48,72,144].map(function(n){return "<option "+(n===CABLE_TYPES[cableType].fibers?"selected":"")+">"+n+"</option>"}).join("");
-    openModal("Novo cabo",'<div class="f"><label>Nome do cabo</label><input id="m_name" value="CABO-'+String(cabs().length+1).padStart(2,"0")+'"></div><div class="frow"><div class="f"><label>Tipo de cabo</label><select id="m_ctype">'+typeOpts+'</select></div><div class="f"><label>Quantidade de fibras</label><select id="m_fibers">'+fibOpts+'</select></div></div>'+(linkNames.length?'<p class="note">Liga: <b>'+esc(linkNames.join(" → "))+'</b></p>':"")+'<p class="note">Comprimento calculado pelo trajeto: <b>'+fmtM(cableLen(pts))+'</b></p>',
-    function(){var k=val("m_ctype");var c={id:uid(),projectId:S.active,name:val("m_name")||"Cabo",fibers:+val("m_fibers"),ctype:k,color:CABLE_TYPES[k].color,points:pts,links:links};S.cables.push(c);save();renderAll();toast("Cabo criado: "+c.name+" · "+CABLE_TYPES[k].label+" ("+fmtM(cableLen(pts))+")")});
-    var ctSel=document.getElementById("m_ctype");
-    if(ctSel)ctSel.addEventListener("change",function(){var f=document.getElementById("m_fibers");if(f)f.value=String(CABLE_TYPES[ctSel.value].fibers)});
+    openNewCableModal(pts,links,linkNames);
   }
   if(tool==="area"){
     if(drawPts.length<3){toast("Marque pelo menos 3 pontos para a área.");return}
@@ -1061,7 +1116,7 @@ function openCable(id){
    '<div class="actions"><button class="btn primary" id="cbSave">Salvar</button><button class="btn danger" id="cbDel">Excluir cabo</button></div>');
   var ctSel=document.getElementById("cb_ctype");
   ctSel.addEventListener("change",function(){if(ctSel.value){var f=document.getElementById("cb_fibers");if(f)f.value=String(CABLE_TYPES[ctSel.value].fibers)}});
-  document.getElementById("cbSave").addEventListener("click",function(){c.name=val("cb_name")||c.name;var k=val("cb_ctype");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}c.fibers=+val("cb_fibers");save();renderAll();closePanel();toast("Cabo salvo: "+c.name+" · "+cableTypeLabel(c))});
+  document.getElementById("cbSave").addEventListener("click",function(){var nm=val("cb_name")||c.name;if(cableNameTaken(nm,c.id)){var sug=cableSuggestName(nm);toast("⚠ Já existe um cabo com esse nome ("+nm+") — dois cabos com o mesmo nome confundem o vínculo no DIO e as fusões. Sugestão: "+sug+".");document.getElementById("cb_name").value=sug;return}c.name=nm;var k=val("cb_ctype");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}c.fibers=+val("cb_fibers");save();renderAll();closePanel();toast("Cabo salvo: "+c.name+" · "+cableTypeLabel(c))});
   document.getElementById("cbDel").addEventListener("click",function(){S.cables=S.cables.filter(function(x){return x.id!==id});save();renderAll();closePanel();toast("Cabo excluído.")});
 }
 function unifilarSVG(e,standard){
@@ -2241,6 +2296,8 @@ var edFusSelSet={};
 var edFusTool=null;
 var edFusDrag=null;
 var edFusStroke=null;
+var edFusMove=null;
+var edFusPosPrev=null;
 var edFusUndo=[],edFusRedo=[];
 var edFusGeom=null;
 function edBoxCables(e){
@@ -2316,6 +2373,14 @@ function edFusPrune(){
     else if(s.toId&&!nodeIds[s.toId])return false;
     return true;
   });
+  /* posições guardadas de cartões que não existem mais (cabo desligado
+     no mapa, splitter removido) não servem para nada — limpa */
+  if(edE.fusPos){
+    var keepC={},keepS={};
+    edBoxCables(edE).forEach(function(c){keepC["c:"+c.id]=1});
+    (edE.diagram?edE.diagram.nodes:[]).forEach(function(n){if(n.kind==="splitter")keepS["s:"+n.id]=1});
+    Object.keys(edE.fusPos).forEach(function(k){if(!keepC[k]&&!keepS[k])delete edE.fusPos[k]});
+  }
 }
 function edFusCount(){return edSplices().length}
 function edFusPushUndo(){if(!edE)return;edFusUndo.push(JSON.stringify(edE.splices||[]));if(edFusUndo.length>60)edFusUndo.shift();edFusRedo=[]}
@@ -2386,7 +2451,7 @@ function edFusTypeLoss(t){return t==="mecanica"?"0,5":"0,02"}
 function edFusSpliceDesc(sp){
   if(sp.kind==="fiber"){
     var c=edBoxCables(edE).find(function(x){return x.id===sp.cableId});
-    return "Fibra "+sp.fiber+" ("+ABNT[(sp.fiber-1)%12].toLowerCase()+") do "+(c?c.name:"cabo");
+    return "Fibra "+sp.fiber+" ("+ABNT[(sp.fiber-1)%12].toLowerCase()+") do "+(c?cableLabel(c):"cabo");
   }
   var n=(edE.diagram.nodes||[]).find(function(x){return x.id===sp.fromId});
   return "Saída "+sp.fromOut+" do "+(n?edSplitterLabel(n):"splitter");
@@ -2394,7 +2459,7 @@ function edFusSpliceDesc(sp){
 function edFusTargetDesc(sp){
   if(sp.toKind==="fiber"){
     var c=edBoxCables(edE).find(function(x){return x.id===sp.toCableId})||cabs().find(function(x){return x.id===sp.toCableId});
-    return "Fibra "+sp.toFiber+" ("+ABNT[(sp.toFiber-1)%12].toLowerCase()+") do "+(c?c.name:"cabo");
+    return "Fibra "+sp.toFiber+" ("+ABNT[(sp.toFiber-1)%12].toLowerCase()+") do "+(c?cableLabel(c):"cabo");
   }
   var n=(edE.diagram.nodes||[]).find(function(x){return x.id===sp.toId});
   return n?edSplitterLabel(n):"splitter";
@@ -2402,39 +2467,147 @@ function edFusTargetDesc(sp){
 function edFusSrcDesc(src){
   if(src.kind==="fiber"){
     var c=edBoxCables(edE).find(function(x){return x.id===src.cableId});
-    return "Fibra "+src.fiber+" ("+ABNT[(src.fiber-1)%12].toLowerCase()+") do "+(c?c.name:"cabo");
+    return "Fibra "+src.fiber+" ("+ABNT[(src.fiber-1)%12].toLowerCase()+") do "+(c?cableLabel(c):"cabo");
   }
   var n=(edE.diagram.nodes||[]).find(function(x){return x.id===src.nodeId});
   return "Saída "+src.out+" do "+(n?edSplitterLabel(n):"splitter");
 }
+/* Altura dos cartões do diagrama de fusões (mesmas fórmulas do desenho). */
+function edFusCableH(c){return 58+((c.fibers||0)*22)+12}
+function edFusSplitterH(n){return Math.max(96,44+edSplitterOuts(n)*22+12)}
+/* Posições guardadas do diagrama (edE.fusPos: "c:<id do cabo>" e
+   "s:<id do splitter>" -> {x,y}). Sem posição guardada, o cartão cai no
+   lugar padrão (cabos empilhados à esquerda, splitters à direita) — o
+   desenho antigo não muda. Mover o cartão (arrastar) ou o botão
+   ▦ Organizar grava a posição aqui; só muda a posição na tela, nunca
+   as ligações, fusões ou splitters. */
 function edFusLayout(){
   var cables=edBoxCables(edE);
   var sps=(edE.diagram?edE.diagram.nodes:[]).filter(function(n){return n.kind==="splitter"});
   var g={cables:[],splitters:[],contentW:820,contentH:320};
-  var y=16;
+  var pos=(edE&&edE.fusPos)||{};
+  var y=16,maxR=820,maxB=320;
   cables.forEach(function(c){
     var fibers=c.fibers||0;
-    var h=58+fibers*22+12;
+    var h=edFusCableH(c);
+    var p=pos["c:"+c.id];
+    var cx=16,cy=y;
+    if(p){cx=Math.max(0,+p.x||0);cy=Math.max(0,+p.y||0)}
     var dots=[];
-    for(var f=1;f<=fibers;f++)dots.push({n:f,x:200,y:y+52+(f-1)*22});
+    for(var f=1;f<=fibers;f++)dots.push({n:f,x:cx+184,y:cy+52+(f-1)*22});
     var cli=edCableClient(c);
-    g.cables.push({cable:c,other:edCableOther(c,edE.id),dir:edCableDir(c,edE.id),x:16,y:y,w:200,h:h,dots:dots,client:cli,clientPos:cli&&dots.length?{x:246,y:dots[0].y}:null});
-    y+=h+16;
+    g.cables.push({cable:c,other:edCableOther(c,edE.id),dir:edCableDir(c,edE.id),x:cx,y:cy,w:200,h:h,dots:dots,client:cli,clientPos:cli&&dots.length?{x:cx+230,y:dots[0].y}:null});
+    y=Math.max(y,cy+h+16);
+    if(cx+200>maxR)maxR=cx+200;
+    if(cy+h>maxB)maxB=cy+h;
   });
-  var cablesH=y;
   var sy=16;
   sps.forEach(function(n){
     var outs=edSplitterOuts(n);
-    var h=Math.max(96,44+outs*22+12);
+    var h=edFusSplitterH(n);
+    var p2=pos["s:"+n.id];
+    var sx=430,ssy=sy;
+    if(p2){sx=Math.max(0,+p2.x||0);ssy=Math.max(0,+p2.y||0)}
     var outsPos=[];
     var unbal=!!edUnbalEntry(n);
-    for(var k=1;k<=outs;k++){var row=unbal?(outs-k):(k-1);outsPos.push({n:k,x:430+190,y:sy+34+row*22})}
-    g.splitters.push({node:n,x:430,y:sy,w:190,h:h,outs:outs,input:{x:430,y:sy+h/2},outputs:outsPos});
-    sy+=h+20;
+    for(var k=1;k<=outs;k++){var row=unbal?(outs-k):(k-1);outsPos.push({n:k,x:sx+190,y:ssy+34+row*22})}
+    g.splitters.push({node:n,x:sx,y:ssy,w:190,h:h,outs:outs,input:{x:sx,y:ssy+h/2},outputs:outsPos});
+    sy=Math.max(sy,ssy+h+20);
+    if(sx+190>maxR)maxR=sx+190;
+    if(ssy+h>maxB)maxB=ssy+h;
   });
-  g.contentH=Math.max(cablesH,sy,320)+30;
+  g.contentW=maxR>820?maxR+16:820;
+  g.contentH=Math.max(320,maxB+30);
   edFusGeom=g;
   return g;
+}
+/* ▦ Organizar (Gerenciar fusões): rearranja cabos e splitters sem
+   sobreposição e com o mínimo de cruzamentos de fibra. Só muda a
+   posição dos cartões na tela — nenhuma fusão, ligação ou splitter é
+   criada, apagada ou alterada. Ordem por baricentro (2 passadas):
+   o splitter fica na altura média das fibras que alimentam a entrada
+   dele; o cabo fica na altura média dos splitters que ele alimenta
+   (ou que alimentam ele, pela saída → fibra). Cartões sem ligação
+   ficam por último, na ordem atual. O desenho anterior fica guardado
+   em edFusPosPrev para "Desfazer organização". */
+function edFusOrganize(){
+  if(!edE)return;
+  var cables=edBoxCables(edE);
+  var sps=(edE.diagram?edE.diagram.nodes:[]).filter(function(n){return n.kind==="splitter"});
+  if(!cables.length&&!sps.length){toast("Nada para organizar — ligue um cabo e adicione um splitter.");return}
+  var sp=edSplices();
+  var cableIdx={},spIdx={};
+  cables.forEach(function(c,i){cableIdx[c.id]=i});
+  sps.forEach(function(n,i){spIdx[n.id]=i});
+  function spScore(n){
+    var vals=[];
+    sp.forEach(function(s){
+      if(s.kind==="fiber"&&s.toId===n.id)vals.push((cableIdx[s.cableId]!=null?cableIdx[s.cableId]:99)*1000+(s.fiber||0));
+    });
+    if(!vals.length)return 1e9+spIdx[n.id];
+    return vals.reduce(function(a,b){return a+b},0)/vals.length;
+  }
+  function cbScore(c){
+    var vals=[];
+    sp.forEach(function(s){
+      if(s.kind==="fiber"&&s.cableId===c.id&&s.toId)vals.push(spIdx[s.toId]!=null?spIdx[s.toId]:99);
+      if(s.kind==="out"&&s.toKind==="fiber"&&s.toCableId===c.id)vals.push(spIdx[s.fromId]!=null?spIdx[s.fromId]:99);
+    });
+    if(!vals.length)return 1e9+cableIdx[c.id];
+    return vals.reduce(function(a,b){return a+b},0)/vals.length;
+  }
+  var orderS=sps.slice().sort(function(a,b){return spScore(a)-spScore(b)});
+  orderS.forEach(function(n,i){spIdx[n.id]=i});
+  var orderC=cables.slice().sort(function(a,b){return cbScore(a)-cbScore(b)});
+  orderC.forEach(function(c,i){cableIdx[c.id]=i});
+  orderS=sps.slice().sort(function(a,b){return spScore(a)-spScore(b)});
+  edFusPosPrev=JSON.parse(JSON.stringify(edE.fusPos||{}));
+  if(!edE.fusPos)edE.fusPos={};
+  var y=16;
+  orderC.forEach(function(c){edE.fusPos["c:"+c.id]={x:16,y:y};y+=edFusCableH(c)+16});
+  var sy=16;
+  orderS.forEach(function(n){edE.fusPos["s:"+n.id]={x:430,y:sy};sy+=edFusSplitterH(n)+20});
+  edRender();
+  toast("Diagrama organizado — cabos à esquerda, splitters à direita, sem sobreposição e com o mínimo de cruzamentos. Nenhuma ligação foi alterada (salve para gravar).");
+}
+/* Arrastar livre de um cartão (splitter ou cabo) em Gerenciar fusões:
+   o cartão segue o mouse para qualquer posição e as linhas das fibras
+   acompanham (esticam/seguem), sem quebrar a ligação — só a posição na
+   tela muda. Durante o arrastar só o grupo e as pontas das linhas são
+   movidos no DOM (sem redesenhar o svg, para não perder o pointerup);
+   ao soltar, a posição vai para edE.fusPos e o diagrama é redesenhado. */
+function edFusMoveEnds(mk,mid){
+  var ends=[];
+  edSplices().forEach(function(sp2){
+    var touches=null;
+    if(mk==="s"){
+      if(sp2.kind==="fiber"&&sp2.toId===mid)touches="b";
+      else if(sp2.kind==="out"&&sp2.fromId===mid)touches="a";
+    }else{
+      if(sp2.kind==="fiber"&&sp2.cableId===mid)touches="a";
+      else if(sp2.toKind==="fiber"&&sp2.toCableId===mid)touches="b";
+    }
+    if(!touches)return;
+    var pos=touches==="a"
+      ?edFusSrcPos(sp2.kind==="fiber"?{kind:"fiber",cableId:sp2.cableId,fiber:sp2.fiber}:{kind:"out",nodeId:sp2.fromId,out:sp2.fromOut})
+      :edFusTargetPos(sp2);
+    if(pos)ends.push({id:sp2.id,end:touches,x:pos.x,y:pos.y});
+  });
+  return ends;
+}
+function edFusMoveApply(adx,ady){
+  var svg=document.getElementById("edSvg");if(!svg||!edFusMove)return;
+  var g2=svg.querySelector(edFusMove.kind==="s"?('[data-spcard="'+edFusMove.id+'"]'):('[data-cablecard="'+edFusMove.id+'"]'));
+  if(g2)g2.setAttribute("transform","translate("+adx+","+ady+")");
+  edFusMove.ends.forEach(function(e2){
+    svg.querySelectorAll('line[data-link="'+e2.id+'"]').forEach(function(ln){
+      if(e2.end==="a"){ln.setAttribute("x1",e2.x+adx);ln.setAttribute("y1",e2.y+ady)}
+      else{ln.setAttribute("x2",e2.x+adx);ln.setAttribute("y2",e2.y+ady)}
+    });
+    svg.querySelectorAll('circle[r="4"]').forEach(function(cc){
+      if(+cc.getAttribute("cx")===e2.x&&+cc.getAttribute("cy")===e2.y){cc.setAttribute("cx",e2.x+adx);cc.setAttribute("cy",e2.y+ady)}
+    });
+  });
 }
 function edFusSrcPos(src){
   var g=edFusGeom;if(!g)return null;
@@ -2507,7 +2680,7 @@ function edFusSyncList(){
   edE.fusions=edSplices().map(function(s){
     if(s.kind==="fiber"){
       var c=edBoxCables(edE).find(function(x){return x.id===s.cableId});
-      return {fiber:s.fiber+" · "+ABNT[(s.fiber-1)%12],loss:edFusTypeLoss(s.type),from:c?c.name:"Cabo",to:edFusTargetDesc(s)+" (entrada)"};
+      return {fiber:s.fiber+" · "+ABNT[(s.fiber-1)%12],loss:edFusTypeLoss(s.type),from:c?cableLabel(c):"Cabo",to:edFusTargetDesc(s)+" (entrada)"};
     }
     if(s.toKind==="fiber")return {fiber:"Saída "+s.fromOut,loss:edFusTypeLoss(s.type),from:edFusSpliceDesc(s),to:edFusTargetDesc(s)};
     return {fiber:"Saída "+s.fromOut,loss:edFusTypeLoss(s.type),from:edFusSpliceDesc(s),to:edFusTargetDesc(s)+" (entrada)"};
@@ -2557,7 +2730,7 @@ function edVFLConnected(src){
 }
 function edVFLPortLabel(key){
   var p=key.split(":");
-  if(p[0]==="f"){var c=edBoxCables(edE).find(function(x){return x.id===p[1]})||cabs().find(function(x){return x.id===p[1]});return "Fibra "+p[2]+" do "+(c?c.name:"cabo")}
+  if(p[0]==="f"){var c=edBoxCables(edE).find(function(x){return x.id===p[1]})||cabs().find(function(x){return x.id===p[1]});return "Fibra "+p[2]+" do "+(c?cableLabel(c):"cabo")}
   if(p[0]==="c"){var cl=S.elements.find(function(x){return x.id===p[1]});return cl?("ONU do "+cl.name):"ONU do cliente"}
   var found=edFindNodeGlobal(p[1]);
   var n=found?found.node:null;
@@ -2793,7 +2966,7 @@ function popLightKeyBox(key){
 }
 function popLightKeyLabel(key){
   var p=String(key).split(":");
-  if(p[0]==="f"){var c=cabs().find(function(x){return x.id===p[1]});return "Cabo "+(c?c.name:"?")+" · fibra "+p[2]+" ("+ABNT[(+p[2]-1)%12].toLowerCase()+")"}
+  if(p[0]==="f"){var c=cabs().find(function(x){return x.id===p[1]});return "Cabo "+(c?cableLabel(c):"?")+" · fibra "+p[2]+" ("+ABNT[(+p[2]-1)%12].toLowerCase()+")"}
   if(p[0]==="c"){var cl=S.elements.find(function(x){return x.id===p[1]});return "ONU · "+(cl?cl.name:"cliente")}
   var f=edFindNodeGlobal(p[1]);var n=f?f.node:null;var box=f?f.box:null;
   if(p[0]==="i")return (box?box.name:"Caixa")+" · entrada do "+(n?edSplitterLabel(n):"splitter");
@@ -2802,8 +2975,8 @@ function popLightKeyLabel(key){
 }
 function popLightOriginLabel(o){
   var s=o.pop.name+" · OLT "+o.olt.name+" "+o.portLabel+" ("+o.portRef+") · +"+edFmtDbm(o.power);
-  if(o.entry.via==="dio")return s+" → DIO "+o.entry.dioName+" P"+o.entry.dioPort+" → "+o.entry.cable.name+" fibra "+o.entry.fiber+(o.entry.explicit?" (ligação direta)":"");
-  return s+" → "+o.entry.cable.name+" fibra "+o.entry.fiber+" (direto, sem DIO)";
+  if(o.entry.via==="dio")return s+" → DIO "+o.entry.dioName+" P"+o.entry.dioPort+" → "+cableLabel(o.entry.cable)+" fibra "+o.entry.fiber+(o.entry.explicit?" (ligação direta)":"");
+  return s+" → "+cableLabel(o.entry.cable)+" fibra "+o.entry.fiber+" (direto, sem DIO)";
 }
 /* Caixas e clientes SEM luz ligados por cabo (transitivamente) às
    caixas acesas deste ramal: o "resto do ramal" quando um trecho está
@@ -2890,7 +3063,48 @@ function popLightCompute(){
     var u=popLightUnlitDownstream(seedIds,litBoxIds,litClientIds);
     r.unlitBoxes=u.boxes;r.unlitClients=u.clients;
   });
-  return {origins:origins,ramais:ramais,global:global};
+  /* Mesma fibra alimentada por dois ramais: a chave do grafo é o id do
+     cabo, então dois objetos com o mesmo nome ("CABO-06" fibra 1 num
+     drop direto e noutro via CTO-05) são fibras diferentes no grafo —
+     mas para o usuário é a mesma fibra, e a ONU recebe luz por dois
+     caminhos (ex.: 9,00 e -4,34 dBm). Agrupa por id, ou por nome+fibra
+     quando o nome é duplicado no projeto; conflito = mesma fibra
+     alcançada por 2+ portas OLT diferentes. */
+  var fiberUse={};
+  ramais.forEach(function(r,ri){
+    Object.keys(r.ports).forEach(function(k){
+      if(k.indexOf("f:")!==0)return;
+      var p=k.split(":");
+      var cb=cabs().find(function(x){return x.id===p[1]});
+      var dup=cb&&cabs().some(function(x){return x.id!==cb.id&&String(x.name||"").trim().toLowerCase()===String(cb.name||"").trim().toLowerCase()});
+      var gk=dup?("nome:"+String(cb.name||"").trim().toLowerCase()+":"+p[2]):("id:"+k);
+      var g=fiberUse[gk]=fiberUse[gk]||{key:gk,cable:cb,fiber:+p[2],byName:!!dup,uses:[]};
+      if(!g.uses.some(function(x){return x.origin.portId===r.origin.portId}))g.uses.push({ramal:ri,origin:r.origin,power:r.ports[k].power,cable:cb});
+    });
+  });
+  var fiberConflicts=Object.keys(fiberUse).map(function(k){return fiberUse[k]}).filter(function(g){return g.uses.length>1});
+  fiberConflicts.forEach(function(g){g.label=(g.cable?g.cable.name:"Cabo")+" · fibra "+g.fiber+(g.byName?" — nome duplicado no projeto":"")});
+  ramais.forEach(function(r,ri){r.fiberConflicts=fiberConflicts.filter(function(cf){return cf.uses.some(function(u){return u.ramal===ri})})});
+  /* Ramal morto na fibra de origem: pode ser o vínculo errado entre dois
+     cabos com o mesmo nome — a fusão existe, mas no OUTRO objeto. O
+     diagnóstico aponta o outro cabo e onde ele tem fusão. */
+  ramais.forEach(function(r){
+    var keys=Object.keys(r.ports);
+    if(keys.length!==1||keys[0]!==r.origin.entry.key)return;
+    var cb=r.origin.entry.cable;
+    if(!cb)return;
+    var others=cabs().filter(function(x){return x.id!==cb.id&&String(x.name||"").trim().toLowerCase()===String(cb.name||"").trim().toLowerCase()});
+    var hits=[];
+    others.forEach(function(o){
+      edAllSplices().forEach(function(x){
+        var sp=x.sp;
+        var touches=(sp.kind==="fiber"&&sp.cableId===o.id)||(sp.toKind==="fiber"&&sp.toCableId===o.id);
+        if(touches&&!hits.some(function(h){return h.cable.id===o.id&&h.box.id===x.box.id}))hits.push({cable:o,box:x.box});
+      });
+    });
+    if(hits.length)r.sameNameHint=hits;
+  });
+  return {origins:origins,ramais:ramais,global:global,fiberConflicts:fiberConflicts};
 }
 /* Maior potência que chega numa caixa (na entrada do splitter dela),
    com a origem; null = sem sinal. */
@@ -2943,6 +3157,14 @@ function popLightRamalHTML(r,i){
   var o=r.origin;
   var h='<div class="listcard luz-ramal"><b>Ramal '+(i+1)+' — '+esc(o.olt.name)+' '+esc(o.portLabel)+' · +'+esc(edFmtDbm(o.power))+'</b><br><span style="color:#475569">'+esc(popLightOriginLabel(o))+'</span>';
   h+='<div style="margin-top:6px">'+popLightTreeHTML(r)+'</div>';
+  if(r.sameNameHint&&r.sameNameHint.length){
+    h+='<p class="note" style="margin:8px 0 0;color:#b45309"><b>⚠ Nome duplicado?</b> Esta fibra ('+esc(o.entry.cable.name)+' · fibra '+o.entry.fiber+') não tem fusão, mas existe outro cabo com o mesmo nome com fusão em '+r.sameNameHint.map(function(hh){return '<b>'+esc(cableLabel(hh.cable))+'</b> → '+esc(hh.box.name)}).join("; ")+'. O DIO pode estar vinculado ao cabo errado — confira em "Vincular Cabos" qual dos dois está ligado na '+esc(o.portLabel)+'.</p>';
+  }
+  if(r.fiberConflicts&&r.fiberConflicts.length){
+    r.fiberConflicts.forEach(function(cf){
+      h+='<p class="note" style="margin:8px 0 0;color:#b45309"><b>⚠ Fibra em dois ramais:</b> '+esc(cf.label)+' também recebe luz '+cf.uses.filter(function(u){return u.ramal!==i}).map(function(u){return 'do <b>Ramal '+(u.ramal+1)+'</b> ('+esc(edFmtDbm(u.power))+')'}).join(" e ")+' — a ONU no fim dela recebe por dois caminhos. Veja o aviso abaixo.</p>';
+    });
+  }
   var boxNames=r.boxOrder.map(function(b){return esc(b.name)}).join(" → ");
   var lastBoxes=r.terminalBoxes.map(function(b){return esc(b.name)}).join(", ");
   h+='<p class="note" style="margin:8px 0 0">CTOs no caminho: '+(boxNames||"nenhuma")+' · última CTO do ramal: <b>'+(lastBoxes||"—")+'</b>';
@@ -2957,6 +3179,16 @@ function popLightRamalHTML(r,i){
   }
   h+='</div>';
   return h;
+}
+/* Bloco de aviso da mesma fibra alimentada por dois ramais, com os dois
+   caminhos e as duas potências — usado no painel Luz e no DIO. */
+function popLightConflictHTML(conflicts){
+  if(!conflicts||!conflicts.length)return "";
+  return '<div class="listcard" style="border-color:#f59e0b;background:#fffbeb"><b>⚠ Fibra alimentada por dois ramais</b><br><span style="color:#475569">A mesma fibra recebe luz de duas portas da OLT ao mesmo tempo — a ONU no fim dela recebe por dois caminhos. Confira o vínculo no DIO: um dos dois caminhos está no cabo errado.</span>'+
+  conflicts.map(function(c){
+    return '<div style="margin-top:8px"><b>'+esc(c.label)+'</b>'+(c.byName?' <span class="badge warn">nome duplicado</span>':'')+'<br>'+
+    c.uses.map(function(u){return '<span style="color:#475569">Ramal '+(u.ramal+1)+' — '+esc(u.origin.pop.name)+' · '+esc(u.origin.olt.name)+' '+esc(u.origin.portLabel)+' · <b>'+esc(edFmtDbm(u.power))+'</b></span>'}).join('<br>')+'</div>';
+  }).join("")+'</div>';
 }
 /* Aba "Luz" do editor do POP: fonte de luz por OLT (interruptor +
    potência padrão e por porta) e os ramais com a luz na rede. */
@@ -2988,9 +3220,9 @@ function popLightRenderLuz(){
           var good=ents.filter(function(e2){return !e2.bad});
           var bad=ents.filter(function(e2){return e2.bad});
           if(!good.length&&!bad.length){dest=esc(peerEq.name)+" P"+num+" → <b>DIO sem cabo vinculado</b> — a luz para no DIO e não entra no cabo. "+'<button class="btn small primary" data-ligar-dio="'+peerEq.id+'" data-dio-port="'+num+'">🔗 Ligar DIO ao cabo</button>';state='<span class="badge warn">sem cabo</span>'}
-          else if(!good.length){dest=esc(peerEq.name)+" P"+num+" → <b>vínculo inválido</b>: "+esc(bad[0].cable?bad[0].cable.name:"cabo apagado")+" fibra "+bad[0].fiber+" não existe. "+'<button class="btn small primary" data-ligar-dio="'+peerEq.id+'" data-dio-port="'+num+'">🔗 Corrigir vínculo</button>';state='<span class="badge warn">sem cabo</span>'}
+          else if(!good.length){dest=esc(peerEq.name)+" P"+num+" → <b>vínculo inválido</b>: "+esc(bad[0].cable?cableLabel(bad[0].cable):"cabo apagado")+" fibra "+bad[0].fiber+" não existe. "+'<button class="btn small primary" data-ligar-dio="'+peerEq.id+'" data-dio-port="'+num+'">🔗 Corrigir vínculo</button>';state='<span class="badge warn">sem cabo</span>'}
           else{
-            dest=esc(peerEq.name)+" P"+num+" → "+good.map(function(en){return esc(en.cable.name)+" <b>fibra "+en.fiber+"</b>"+(en.explicit?" (ligação direta)":"")}).join(", ");
+            dest=esc(peerEq.name)+" P"+num+" → "+good.map(function(en){return esc(cableLabel(en.cable))+" <b>fibra "+en.fiber+"</b>"+(en.explicit?" (ligação direta)":"")}).join(", ");
             state=eq.lightOn?'<span class="badge ok">💡 acesa</span>':'<span class="badge">luz desligada</span>';
           }
         }else{
@@ -3013,6 +3245,8 @@ function popLightRenderLuz(){
   h+='<h3 style="margin-top:14px">Luz na rede — ramais deste POP</h3>';
   if(!myRamais.length)h+='<div class="empty">Nenhum ramal com luz. Ligue a luz numa OLT acima e faça a manobra OLT → DIO → cabo (vincule o cabo no DIO) para a luz entrar na rede.</div>';
   myRamais.forEach(function(r,i){h+=popLightRamalHTML(r,i)});
+  var myConf=(res.fiberConflicts||[]).filter(function(cf){return cf.uses.some(function(u){return u.origin.pop===popE})});
+  h+=popLightConflictHTML(myConf);
   var other=res.ramais.filter(function(r){return r.origin.pop!==popE});
   if(other.length)h+='<p class="note">Outros POPs deste projeto com luz ligada: '+other.length+' ramal(is) — abra o POP dele para ver.</p>';
   h+='</div>';
@@ -3119,7 +3353,16 @@ function edFusHint(){
     return;
   }
   var noDrop=edClientsWithoutDrop();
-  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão. Clique no <b>nome do splitter</b> para trocar a proporção dele (ou removê-lo) — a luz é recalculada na hora."+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
+  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão. Clique no <b>nome do splitter</b> para trocar a proporção dele (ou removê-lo) — a luz é recalculada na hora.<br>Arraste um splitter ou um cartão de cabo pelo corpo para mover — as fibras acompanham e a ligação não quebra. Botão <b>▦ Organizar</b> rearranja tudo sem mudar nenhuma ligação."+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
+  if(edFusPosPrev){
+    el.innerHTML+='<div class="row"><button class="btn small" id="fhUndoOrg" type="button">↩ Desfazer organização</button></div>';
+    document.getElementById("fhUndoOrg").addEventListener("click",function(){
+      if(!edE)return;
+      edE.fusPos=JSON.parse(JSON.stringify(edFusPosPrev));
+      edFusPosPrev=null;edRender();
+      toast("Organização desfeita — voltou o desenho anterior (salve para gravar).");
+    });
+  }
 }
 function edRenderFus(){
   if(!edE)return;
@@ -3155,8 +3398,8 @@ function edRenderFus(){
   }
   g.cables.forEach(function(cc){
     var c=cc.cable;
-    s+='<g><rect x="'+cc.x+'" y="'+cc.y+'" width="'+cc.w+'" height="'+cc.h+'" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>';
-    s+='<text x="'+(cc.x+12)+'" y="'+(cc.y+20)+'" font-size="13" font-weight="bold" fill="#17202b" pointer-events="none">'+esc(c.name)+'</text>';
+    s+='<g data-cablecard="'+c.id+'"><rect x="'+cc.x+'" y="'+cc.y+'" width="'+cc.w+'" height="'+cc.h+'" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>';
+    s+='<text x="'+(cc.x+12)+'" y="'+(cc.y+20)+'" font-size="13" font-weight="bold" fill="#17202b" pointer-events="none">'+esc(c.name)+esc(cableDupSuffix(c))+'</text>';
     s+='<text x="'+(cc.x+12)+'" y="'+(cc.y+38)+'" font-size="11" fill="#64748b" pointer-events="none">'+(c.fibers||0)+' FIBRAS</text>';
     if(cc.dir)s+='<text x="'+(cc.x+12)+'" y="'+(cc.y+54)+'" font-size="11" fill="#64748b" pointer-events="none">'+esc(cc.dir)+'</text>';
     cc.dots.forEach(function(d){
@@ -3187,7 +3430,7 @@ function edRenderFus(){
   });
   g.splitters.forEach(function(sp){
     var n=sp.node;
-    s+='<g><rect x="'+sp.x+'" y="'+sp.y+'" width="'+sp.w+'" height="'+sp.h+'" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>';
+    s+='<g data-spcard="'+n.id+'"><rect x="'+sp.x+'" y="'+sp.y+'" width="'+sp.w+'" height="'+sp.h+'" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>';
     var spUnbal=edUnbalEntry(n);
     s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+22)+'" font-size="14" font-weight="bold" fill="#17202b" style="cursor:pointer" data-spedit="'+n.id+'"><title>Clique para trocar este splitter (proporção) ou removê-lo — a luz é recalculada na hora</title>'+esc(edSplitterLabel(n))+(spUnbal?"":(" · "+fmtDb(edOutLoss(n,1,edE).loss)+" dB"))+' <tspan fill="#2563eb">✎</tspan></text>';
     s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+40)+'" font-size="11" fill="#64748b" pointer-events="none">'+(spUnbal?("Deriv. "+fmtDb(spUnbal.tap)+" dB · Pass. "+fmtDb(spUnbal.thru)+" dB"):"Entrada à esquerda · saídas à direita")+'</text>';
@@ -3384,11 +3627,38 @@ function bindFusSvg(){
       try{var svg3=document.getElementById("edSvg");if(svg3&&svg3.setPointerCapture)svg3.setPointerCapture(ev.pointerId)}catch(err){}
       return;
     }
+    /* Arrastar livre do cartão (splitter ou cabo) pelo corpo: move para
+       qualquer lugar; as linhas das fibras acompanham. Não vale com o
+       VFL ligado nem com a ferramenta Fusão armada (esses já retornaram
+       acima), nem sobre bolinha, entrada, saída, nome ou cliente. */
+    var spCard=t.closest?t.closest("[data-spcard]"):null;
+    var cbCard=t.closest?t.closest("[data-cablecard]"):null;
+    if(spCard||cbCard){
+      var mk=spCard?"s":"c";
+      var mid=spCard?spCard.dataset.spcard:cbCard.dataset.cablecard;
+      var gg=edFusGeom,card=null;
+      if(gg){
+        if(mk==="s"){var fsp=gg.splitters.find(function(x){return x.node.id===mid});if(fsp)card={x:fsp.x,y:fsp.y}}
+        else{var fcb=gg.cables.find(function(x){return x.cable.id===mid});if(fcb)card={x:fcb.x,y:fcb.y}}
+      }
+      if(card){
+        edFusMove={kind:mk,id:mid,x0:p.x,y0:p.y,ox:card.x,oy:card.y,nx:card.x,ny:card.y,moved:false,ends:edFusMoveEnds(mk,mid)};
+        edFusSelSet={};
+        try{svg.setPointerCapture(ev.pointerId)}catch(err){}
+      }
+      return;
+    }
     if(Object.keys(edFusSelSet).length){edFusSelSet={};edRender()}
   });
   svg.addEventListener("pointermove",function(ev){
     var p=svgPoint(svg,ev);
-    if(edFusDrag){
+    if(edFusMove){
+      var mdx=p.x-edFusMove.x0,mdy=p.y-edFusMove.y0;
+      if(Math.hypot(mdx,mdy)>4)edFusMove.moved=true;
+      var mnx=Math.max(0,Math.round(edFusMove.ox+mdx)),mny=Math.max(0,Math.round(edFusMove.oy+mdy));
+      edFusMove.nx=mnx;edFusMove.ny=mny;
+      edFusMoveApply(mnx-edFusMove.ox,mny-edFusMove.oy);
+    }else if(edFusDrag){
       edFusDrag.cx=p.x;edFusDrag.cy=p.y;
       if(Math.hypot(p.x-edFusDrag.x0,p.y-edFusDrag.y0)>6)edFusDrag.moved=true;
       /* Atualiza só a linha do arrastar, sem redesenhar o svg:
@@ -3405,6 +3675,16 @@ function bindFusSvg(){
     }
   });
   svg.addEventListener("pointerup",function(ev){
+    if(edFusMove){
+      var mm=edFusMove;edFusMove=null;
+      if(mm.moved){
+        if(!edE.fusPos)edE.fusPos={};
+        edE.fusPos[(mm.kind==="s"?"s:":"c:")+mm.id]={x:mm.nx,y:mm.ny};
+        edRender();
+        toast("Elemento movido — clique em Aplicar ou “Salvar e sair” para gravar a posição no projeto.");
+      }else edRender();
+      return;
+    }
     if(edFusDrag){
       var d=edFusDrag;edFusDrag=null;
       if(d.moved){
@@ -3428,7 +3708,7 @@ function setEdTab(t){
   edTab=t;
   document.querySelectorAll("[data-edtab]").forEach(function(b){b.classList.toggle("active",b.dataset.edtab===t)});
   if(t==="db"){var h=document.getElementById("edFusHint");if(h)h.style.display="none"}
-  if(t==="fus"){edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null}
+  if(t==="fus"){edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null;edFusMove=null}
   edRender();
 }
 document.querySelectorAll("[data-edtab]").forEach(function(b){b.addEventListener("click",function(){setEdTab(b.dataset.edtab)})});
@@ -3566,7 +3846,7 @@ function edSaveDraft(exitAfter){
   edFusSyncList();
   hist(edE,"Diagrama salvo ("+edE.diagram.nodes.length+" itens · atenuação "+fmtDb(edTotalLoss().toFixed(2))+" dB)");
   save();renderAll();
-  edSnapshot=JSON.stringify({diagram:edE.diagram,splices:edE.splices||[],name:edE.name,status:edE.status,splitter:edE.splitter});
+  edSnapshot=JSON.stringify({diagram:edE.diagram,splices:edE.splices||[],fusPos:edE.fusPos||{},name:edE.name,status:edE.status,splitter:edE.splitter});
   toast("Caixa salva: "+edE.name);
   if(exitAfter)closeBoxEditor(true);
 }
@@ -3585,8 +3865,8 @@ function openBoxEditor(e){
   if(_healed)edPruneOutSplices(e,_healed.id,parseInt(String(e.splitter).split(":")[1],10)||16);
   closePanel();
   edSel=null;edSelSet={};edUndo=[];edRedo=[];edOTDR=false;edView={x:0,y:0,w:1000,h:600};
-  edSnapshot=JSON.stringify({diagram:e.diagram,splices:e.splices||[],name:e.name,status:e.status,splitter:e.splitter});
-  edTab="fus";edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null;edFusUndo=[];edFusRedo=[];edVFL=null;
+  edSnapshot=JSON.stringify({diagram:e.diagram,splices:e.splices||[],fusPos:e.fusPos||{},name:e.name,status:e.status,splitter:e.splitter});
+  edTab="fus";edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null;edFusMove=null;edFusUndo=[];edFusRedo=[];edVFL=null;
   edFusPrune();
   hist(e,"Abriu o editor da caixa");save();
   document.getElementById("boxEditor").classList.add("open");
@@ -3596,7 +3876,7 @@ function openBoxEditor(e){
 }
 function closeBoxEditor(keep){
   if(edE&&!keep&&edSnapshot){
-    try{var s=JSON.parse(edSnapshot);edE.diagram=s.diagram;edE.splices=s.splices||[];edE.name=s.name;edE.status=s.status;edE.splitter=s.splitter;syncPorts(edE);save();renderAll()}catch(err){}
+    try{var s=JSON.parse(edSnapshot);edE.diagram=s.diagram;edE.splices=s.splices||[];edE.fusPos=s.fusPos||{};edE.name=s.name;edE.status=s.status;edE.splitter=s.splitter;syncPorts(edE);save();renderAll()}catch(err){}
   }
   document.getElementById("boxEditor").classList.remove("open");
   edVFL=null;edE=null;
@@ -3632,6 +3912,11 @@ document.getElementById("edFit").addEventListener("click",function(){
   edE.diagram.nodes.forEach(function(n,i){n.x=40+(i%4)*215;n.y=60+Math.floor(i/4)*120});
   edFitView();toast("Itens ajustados à grade.");
 });
+document.getElementById("edOrganize").addEventListener("click",function(){
+  if(!edE)return;
+  if(edTab==="fus"){edFusOrganize();return}
+  document.getElementById("edFit").click();
+});
 document.getElementById("edUndo").addEventListener("click",edDoUndo);
 document.getElementById("edRedo").addEventListener("click",edDoRedo);
 function edDoUndo(){if(edTab==="fus"){edFusUndoDo();return}if(!edE||!edUndo.length)return;edRedo.push(JSON.stringify(edE.diagram));edE.diagram=JSON.parse(edUndo.pop());edRender()}
@@ -3647,7 +3932,7 @@ document.getElementById("edDelNode").addEventListener("click",function(){
 });
 document.getElementById("edKeys").addEventListener("click",function(){
   openChooser("Atalhos de Teclado — Editor de Caixa",'<table class="tbl"><tbody>'+
-  [["Ctrl+C / Ctrl+V","Copiar / colar item selecionado"],["Ctrl+D","Duplicar item"],["Del","Excluir item selecionado"],["Ctrl+Z / Ctrl+Y","Desfazer / refazer"],["Ctrl+A","Selecionar todos os itens"],["Esc","Cancelar seleção/ferramenta ou fechar o editor (sem salvar)"],["F","Ferramenta Fusão (em Gerenciar fusões) / Ajustar à grade (no Diagrama)"],["Arrastar fibra","Ligar a fibra à entrada do splitter (em Gerenciar fusões)"],["Ctrl+clique","Selecionar várias fibras/portas (em Gerenciar fusões)"],["Ctrl+Enter","Salvar e sair"],["Alt+setas","Mover o item selecionado"],["Ctrl+S","Aplicar (salvar sem sair)"]].map(function(r){return "<tr><td><b>"+r[0]+"</b></td><td>"+r[1]+"</td></tr>"}).join("")+
+  [["Ctrl+C / Ctrl+V","Copiar / colar item selecionado"],["Ctrl+D","Duplicar item"],["Del","Excluir item selecionado"],["Ctrl+Z / Ctrl+Y","Desfazer / refazer"],["Ctrl+A","Selecionar todos os itens"],["Esc","Cancelar seleção/ferramenta ou fechar o editor (sem salvar)"],["F","Ferramenta Fusão (em Gerenciar fusões) / Ajustar à grade (no Diagrama)"],["Arrastar fibra","Ligar a fibra à entrada do splitter (em Gerenciar fusões)"],["Ctrl+clique","Selecionar várias fibras/portas (em Gerenciar fusões)"],["Ctrl+Enter","Salvar e sair"],["Alt+setas","Mover o item selecionado"],["Arrastar splitter/cartão","Mover o splitter ou o cabo — as fibras acompanham (em Gerenciar fusões)"],["▦ Organizar","Rearranja cabos e splitters sem mudar nenhuma ligação (em Gerenciar fusões)"],["Ctrl+S","Aplicar (salvar sem sair)"]].map(function(r){return "<tr><td><b>"+r[0]+"</b></td><td>"+r[1]+"</td></tr>"}).join("")+
   '</tbody></table><button class="btn primary block" style="margin-top:12px" onclick="closeModal()">Entendi</button>');
 });
 document.getElementById("edAddSplitter").addEventListener("click",function(){
@@ -4032,7 +4317,7 @@ function popLinkModal(eq,focusPort){
   /* ---- OLT (ou outro): vínculo direto equipamento -> cabo ---- */
   if(eq.kind!=="dio"){
     popModal("Vincular Cabos — "+eq.name,"",
-     list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(c.name)+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda.</p>',
+     list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(cableLabel(c))+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda.</p>',
      '<span class="sp"></span><button class="btn" id="lkClose">Fechar</button>');
     document.getElementById("lkClose").addEventListener("click",function(){closePopModal();popRender()});
     document.querySelectorAll("[data-linkcab]").forEach(function(b){b.addEventListener("click",function(){
@@ -4055,7 +4340,7 @@ function popLinkModal(eq,focusPort){
     return inf?(inf.eq.name+" "+inf.port.label):null;
   }
   function cableOptions(selId){
-    return list.map(function(c){return '<option value="'+c.id+'"'+(c.id===selId?" selected":"")+'>'+esc(c.name)+" · "+(c.fibers||0)+"F</option>"}).join("");
+    return list.map(function(c){return '<option value="'+c.id+'"'+(c.id===selId?" selected":"")+'>'+esc(cableLabel(c))+"</option>"}).join("");
   }
   function fiberOptions(cb,fib){
     var n=(cb&&cb.fibers)||1,out="";
@@ -4071,7 +4356,7 @@ function popLinkModal(eq,focusPort){
     var selFib=dl?dl.fiber:num;
     var st;
     if(dl)st='<span class="badge ok">ligado: '+esc(selCb?selCb.name:"?")+" fibra "+dl.fiber+"</span>";
-    else if(cur.length)st='<span class="badge">regra padrão: porta '+num+" → fibra "+num+" de "+cur.map(function(e2){return esc(e2.cable.name)}).join(", ")+"</span>";
+    else if(cur.length)st='<span class="badge">regra padrão: porta '+num+" → fibra "+num+" de "+cur.map(function(e2){return esc(cableLabel(e2.cable))}).join(", ")+"</span>";
     else st='<span class="badge warn">sem cabo</span>';
     return '<div class="chkrow" data-diorow="'+num+'" style="flex-wrap:wrap;gap:6px"><span><b>P'+num+"</b>"+(peer?(" ← "+esc(peer)):"")+"</span>"+st+'<span style="flex:1"></span>'+
       '<select data-diocab="'+num+'" style="max-width:190px">'+cableOptions(selCab)+"</select>"+
@@ -4094,10 +4379,12 @@ function popLinkModal(eq,focusPort){
       '<select id="dioAddFib" style="width:96px">'+fiberOptions(firstCab,1)+"</select>"+
       '<span style="flex:1"></span><button id="dioAddBtn">Vincular</button></div>';
   }
+  var dioConf=(function(){try{var _r=popLightCompute();var _ids=(eq.cables||[]).slice();Object.keys(eq.dioLinks||{}).forEach(function(p){if(eq.dioLinks[p]&&eq.dioLinks[p].cableId)_ids.push(eq.dioLinks[p].cableId)});var _names=_ids.map(function(id){var _c=cabs().find(function(x){return x.id===id});return _c?String(_c.name||"").trim().toLowerCase():""});return (_r.fiberConflicts||[]).filter(function(cf){return cf.uses.some(function(u){return (u.cable&&_ids.indexOf(u.cable.id)>=0)||(u.cable&&_names.indexOf(String(u.cable.name||"").trim().toLowerCase())>=0)})})}catch(e){return []}})();
   popModal("Vincular Cabos — "+eq.name,"DIO → cabo: a luz da OLT sai pela porta do DIO e entra na fibra do cabo.",
+   popLightConflictHTML(dioConf)+
    '<p class="note" style="margin-top:0">Regra padrão: a porta N do DIO alimenta a <b>fibra N</b> de cada cabo vinculado abaixo. Quando a fibra não é a mesma da porta, faça a <b>ligação direta</b> porta → fibra. A luz passa a fluir na hora (salve o POP para gravar).</p>'+
    "<h4 style='margin:10px 0 6px'>Cabos vinculados ao DIO (regra padrão)</h4>"+
-   (list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(c.name)+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda — lance um cabo do POP até a CTO no mapa.</p>')+
+   (list.length?list.map(function(c){return '<div class="chkrow"><span>∿ '+esc(cableLabel(c))+" · "+esc(cableTypeLabel(c))+'</span><span style="flex:1"></span><button data-linkcab="'+c.id+'">'+(eq.cables.indexOf(c.id)>=0?"Desvincular":"Vincular")+"</button></div>"}).join(""):'<p class="note">Nenhum cabo lançado neste projeto ainda — lance um cabo do POP até a CTO no mapa.</p>')+
    "<h4 style='margin:14px 0 6px'>Ligação direta porta → fibra</h4>"+
    (rows||'<p class="note">Nenhuma porta com manobra ainda — faça a manobra OLT → DIO na aba Manobra e volte aqui.</p>')+
    addRow,
@@ -4154,15 +4441,52 @@ function popLinkModal(eq,focusPort){
     if(row){row.style.outline="2px solid #2563eb";row.style.borderRadius="8px";if(row.scrollIntoView)row.scrollIntoView({block:"nearest"})}
   }
 }
+function popFusKey(p){return p.a+"|"+p.b}
+/* Gerenciar Fusões do DIO: a lista de conexões pode ser reorganizada —
+   arraste as linhas para ordenar, ou ▦ Organizar para agrupar por
+   equipamento e porta. A ordem fica guardada no DIO (eq.fusOrder) e é
+   salva com o POP. Só muda a ordem da lista — nenhuma conexão muda. */
 function popFusionsModal(eq){
   var mine=popE.popData.patches.filter(function(p){return p.a.indexOf(eq.id)===0||p.b.indexOf(eq.id)===0});
-  popModal("Gerenciar Fusões — "+eq.name,"",
+  var order=eq.fusOrder||[];
+  function peerOf(p){return popPortInfo(p.a.indexOf(eq.id)===0?p.b:p.a)}
+  function rowLabel(p){var o=peerOf(p);return o?(o.eq.name+" · "+o.port.ref):"?"}
+  mine.sort(function(a,b){
+    var ia=order.indexOf(popFusKey(a)),ib=order.indexOf(popFusKey(b));
+    if(ia>=0&&ib>=0)return ia-ib;
+    if(ia>=0)return -1;
+    if(ib>=0)return 1;
+    return 0;
+  });
+  popModal("Gerenciar Fusões — "+eq.name,"Arraste as linhas para reordenar · ▦ Organizar agrupa por equipamento e porta.",
    mine.length?mine.map(function(p,i){
-     var other=popPortInfo(p.a.indexOf(eq.id)===0?p.b:p.a);
-     return '<div class="chkrow"><span>'+esc(other?other.eq.name+" · "+other.port.ref:"?")+'</span><span style="flex:1"></span><select data-fuskind="'+popE.popData.patches.indexOf(p)+'"><option value="patch" '+(p.kind==="patch"||p.kind==="otdr"?"selected":"")+'>Patch cord</option><option value="fusao" '+(p.kind==="fusao"?"selected":"")+'>Fusão</option><option value="vfl" '+(p.kind==="vfl"?"selected":"")+">VFL</option></select></div>";
+     var other=peerOf(p);
+     return '<div class="chkrow" draggable="true" data-fusrow="'+popFusKey(p)+'" style="cursor:grab" title="Arraste para reordenar"><span>↕ '+esc(other?other.eq.name+" · "+other.port.ref:"?")+'</span><span style="flex:1"></span><select data-fuskind="'+popE.popData.patches.indexOf(p)+'"><option value="patch" '+(p.kind==="patch"||p.kind==="otdr"?"selected":"")+'>Patch cord</option><option value="fusao" '+(p.kind==="fusao"?"selected":"")+'>Fusão</option><option value="vfl" '+(p.kind==="vfl"?"selected":"")+">VFL</option></select></div>";
    }).join(""):'<p class="note">Nenhuma conexão neste DIO ainda. Conecte portas no Canvas 2D ou na Manobra.</p>',
-   '<span class="sp"></span><button class="btn green" id="fuClose">Concluir</button>');
+   '<button class="btn" id="fuOrg">▦ Organizar</button><span class="sp"></span><button class="btn green" id="fuClose">Concluir</button>');
   document.getElementById("fuClose").addEventListener("click",function(){closePopModal();popRender()});
+  document.getElementById("fuOrg").addEventListener("click",function(){
+    var sorted=mine.slice().sort(function(a,b){var ka=rowLabel(a),kb=rowLabel(b);return ka<kb?-1:(ka>kb?1:0)});
+    eq.fusOrder=sorted.map(popFusKey);
+    popFusionsModal(eq);
+    toast("Conexões organizadas por equipamento e porta (salve o POP para gravar).");
+  });
+  var dragKey=null;
+  document.querySelectorAll("[data-fusrow]").forEach(function(row){
+    row.addEventListener("dragstart",function(){dragKey=row.dataset.fusrow});
+    row.addEventListener("dragover",function(ev){ev.preventDefault()});
+    row.addEventListener("drop",function(ev){
+      ev.preventDefault();
+      if(!dragKey||dragKey===row.dataset.fusrow)return;
+      var cur=(eq.fusOrder&&eq.fusOrder.length?eq.fusOrder.slice():mine.map(popFusKey));
+      mine.forEach(function(p){var k=popFusKey(p);if(cur.indexOf(k)<0)cur.push(k)});
+      var from=cur.indexOf(dragKey),to=cur.indexOf(row.dataset.fusrow);
+      if(from<0||to<0)return;
+      var it=cur.splice(from,1)[0];cur.splice(to,0,it);
+      eq.fusOrder=cur;
+      popFusionsModal(eq);
+    });
+  });
   document.querySelectorAll("[data-fuskind]").forEach(function(sel){sel.addEventListener("change",function(){popE.popData.patches[+sel.dataset.fuskind].kind=sel.value;toast("Tipo da conexão atualizado (salve para gravar).")})});
 }
 /* ---------- manobra ---------- */
@@ -4178,10 +4502,12 @@ function popRenderManobra(){
       return '<div class="meq"><div class="meq-head" draggable="true" data-meq="'+eq.id+'"><b>'+esc(eq.name)+'</b><span class="cnt">'+c.used+"/"+c.total+"</span></div><div class='meq-ports'>"+groups.map(function(g){return '<div class="psec">'+esc(g)+'</div>'+ports.filter(function(p){return p.group===g}).map(function(p){return popChipHTML(eq,p)}).join("")}).join("")+"</div></div>";
     }).join(""):'<p class="note">Nenhum equipamento.</p>')+"</div>";
   }
-  var h='<div class="manobra-wrap"><h3>Matriz de Manobra</h3><p class="note" style="margin:0">Selecione duas portas para conectar. Arraste qualquer equipamento pelos cabeçalhos para reorganizar as colunas.'+(popTrace?' Modo ativo: <b>'+popTrace.toUpperCase()+"</b>.":"")+"</p>";
+  var h='<div class="manobra-wrap"><h3>Matriz de Manobra</h3><p class="note" style="margin:0">Selecione duas portas para conectar. Arraste qualquer equipamento pelos cabeçalhos para reorganizar as colunas. <button class="btn small" id="manOrg" type="button">▦ Organizar</button>'+(popTrace?' Modo ativo: <b>'+popTrace.toUpperCase()+"</b>.":"")+"</p>";
   h+='<div class="mlegend"><span><i></i>Livre</span><span><i class="lg-used"></i>Conectado</span><span><i class="lg-sel"></i>Selecionado</span><span><i class="lg-fus"></i>Fusão</span><span><i class="lg-vfl"></i>VFL</span></div>';
   h+='<div class="manobra2">'+colHTML("OLTs",["olt"])+colHTML("Switches / Ativos",["ativo"])+colHTML("DIOs / Passivos",["dio","energia"])+"</div></div>";
   wrap.innerHTML=h;
+  var manOrg=document.getElementById("manOrg");
+  if(manOrg)manOrg.addEventListener("click",popManobraOrganize);
   wrap.querySelectorAll("[data-pport]").forEach(function(ch){ch.addEventListener("click",function(){popClickPort(ch.dataset.pport)})});
   var dragId=null;
   wrap.querySelectorAll("[data-meq]").forEach(function(head){
@@ -4189,6 +4515,56 @@ function popRenderManobra(){
     head.addEventListener("dragover",function(ev){ev.preventDefault()});
     head.addEventListener("drop",function(ev){ev.preventDefault();if(!dragId||dragId===head.dataset.meq)return;var from=d.equips.findIndex(function(e){return e.id===dragId});var to=d.equips.findIndex(function(e){return e.id===head.dataset.meq});var it=d.equips.splice(from,1)[0];d.equips.splice(to,0,it);popRender()});
   });
+}
+/* ▦ Organizar na Manobra: dentro de cada coluna, os equipamentos com
+   mais conexões ficam em cima e os ligados ao mesmo vizinho ficam
+   juntos (baricentro: posição média dos equipamentos conectados na
+   coluna vizinha, 2 passadas). Só muda a ordem na tela — nenhuma
+   conexão é alterada; a ordem é salva com o POP. */
+function popManobraOrganize(){
+  if(!popE)return;
+  var d=popE.popData;
+  var cols=[["olt"],["ativo"],["dio","energia"]];
+  function colIdx(eq){
+    for(var i=0;i<cols.length;i++)if(cols[i].indexOf(eq.kind)>=0)return i;
+    return -1;
+  }
+  function colOrder(ci){return d.equips.filter(function(e){return colIdx(e)===ci})}
+  function peersOf(eq){
+    var out=[];
+    d.patches.forEach(function(p){
+      var other=null;
+      if(p.a.split(":")[0]===eq.id)other=p.b;
+      else if(p.b.split(":")[0]===eq.id)other=p.a;
+      if(other){var id=other.split(":")[0];if(out.indexOf(id)<0)out.push(id)}
+    });
+    return out;
+  }
+  function nPatches(eq){return d.patches.filter(function(p){return p.a.split(":")[0]===eq.id||p.b.split(":")[0]===eq.id}).length}
+  function score(eq){
+    var ps=peersOf(eq);
+    var vals=[];
+    ps.forEach(function(id){
+      var peer=d.equips.find(function(e){return e.id===id});
+      if(!peer)return;
+      var co=colOrder(colIdx(peer));
+      var p=co.findIndex(function(e){return e.id===id});
+      if(p>=0)vals.push(p);
+    });
+    if(!vals.length)return 1e9+colOrder(colIdx(eq)).findIndex(function(e){return e.id===eq.id});
+    return vals.reduce(function(a,b){return a+b},0)/vals.length;
+  }
+  function sortCols(){
+    cols.forEach(function(kinds){
+      var group=d.equips.filter(function(e){return kinds.indexOf(e.kind)>=0});
+      group.sort(function(a,b){var sa=score(a),sb=score(b);if(sa!==sb)return sa-sb;var pa=nPatches(a),pb=nPatches(b);if(pa!==pb)return pb-pa;return a.name<b.name?-1:(a.name>b.name?1:0)});
+      var gi=0;
+      d.equips.forEach(function(e,i){if(kinds.indexOf(e.kind)>=0)d.equips[i]=group[gi++]});
+    });
+  }
+  sortCols();sortCols();
+  popRender();
+  toast("Manobra organizada — equipamentos com mais conexões em cima, vizinhos ligados juntos (salve o POP para gravar).");
 }
 /* ---------- render geral ---------- */
 function popRender(){
@@ -4521,7 +4897,9 @@ openCable=function(id){
   var mSel=document.getElementById("cb_model");
   mSel.addEventListener("change",function(){if(mSel.value){document.getElementById("cb_fibers").value=String(CABLE_TYPES[mSel.value].fibers)}});
   document.getElementById("cbSave").addEventListener("click",function(){
-    c.name=val("cb_name")||c.name;
+    var nm=val("cb_name")||c.name;
+    if(cableNameTaken(nm,c.id)){var sug=cableSuggestName(nm);toast("⚠ Já existe um cabo com esse nome ("+nm+") — dois cabos com o mesmo nome confundem o vínculo no DIO e as fusões. Sugestão: "+sug+".");document.getElementById("cb_name").value=sug;return}
+    c.name=nm;
     var k=val("cb_model");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}
     c.status=val("cb_status");c.fibers=+val("cb_fibers");c.subaquatico=document.getElementById("cb_sub").checked;c.obs=val("cb_obs");
     if(document.getElementById("cb_custom").checked){c.customColor=val("cb_color");c.thickness=+val("cb_thick")||undefined}else{c.customColor="";c.thickness=0}
