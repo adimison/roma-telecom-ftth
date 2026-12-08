@@ -278,13 +278,13 @@ function cableLen(pts){var t=0;for(var i=1;i<pts.length;i++)t+=haversine(pts[i-1
 function fmtM(m){return m>=1000?(m/1000).toFixed(2).replace(".",",")+" km":Math.round(m)+" m"}
 function fmtR(v){return "R$ "+Number(v||0).toFixed(2).replace(".",",").replace(/\B(?=(\d{3})+(?!\d))/g,".")}
 
-/* ============ MAPA — CARTO (rua) + Esri (satélite), sem o servidor de tiles bloqueado ============ */
+/* ============ MAPA — Esri World Street Map (rua) + Esri World Imagery (satélite); CARTO só como último fallback ============ */
 var CENTER=[-2.2448,-49.4955];
 var map=L.map("map",{zoomControl:false}).setView(CENTER,15);
 L.control.zoom({position:"bottomright"}).addTo(map);
 var tileErrors=0,tileFallbackDone=false;
-var streetLayer=L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{subdomains:"abcd",maxZoom:20,attribution:"&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors &copy; <a href='https://carto.com/attributions'>CARTO</a>"});
-var streetFallback=L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",{subdomains:"abcd",maxZoom:20,attribution:"&copy; OpenStreetMap contributors &copy; CARTO"});
+var streetLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri — Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012"});
+var streetFallback=L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{subdomains:"abcd",maxZoom:20,attribution:"&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors &copy; <a href='https://carto.com/attributions'>CARTO</a>"});
 var satLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics"});
 function watchTiles(layer,isStreet){
   layer.on("tileerror",function(){
@@ -947,7 +947,7 @@ document.getElementById("delProjBtn").addEventListener("click",function(){
   },"Excluir projeto");
 });
 document.getElementById("upgradeBtn").addEventListener("click",function(){
-  openPanel("Roma Telecom FTTH — versão HTML","<p class='note'>Esta é a sua versão em HTML único do sistema Roma Telecom FTTH: funciona no computador e no celular, salva os dados neste aparelho e pode ser transformada em APK ou publicada no GitHub (arquivo index.html).</p><p class='note'>Mapa de ruas: CARTO Basemaps · Satélite: Esri World Imagery — sem usar o servidor de mapas que foi bloqueado no seu computador. Se um provedor falhar, o sistema troca automaticamente para o alternativo.</p><div class='actions'><button class='btn primary' id='upDl'>Baixar este HTML</button></div>");
+  openPanel("Roma Telecom FTTH — versão HTML","<p class='note'>Esta é a sua versão em HTML único do sistema Roma Telecom FTTH: funciona no computador e no celular, salva os dados neste aparelho e pode ser transformada em APK ou publicada no GitHub (arquivo index.html).</p><p class='note'>Mapa de ruas: Esri World Street Map · Satélite: Esri World Imagery — gratuitos, sem chave de API e sem usar o servidor de mapas que foi bloqueado no seu computador. Se um provedor falhar, o sistema troca automaticamente para o alternativo.</p><div class='actions'><button class='btn primary' id='upDl'>Baixar este HTML</button></div>");
   document.getElementById("upDl").addEventListener("click",function(){download("index.html","<!doctype html>\n"+document.documentElement.outerHTML,"text/html;charset=utf-8")});
 });
 
