@@ -1112,7 +1112,7 @@ function openCTO(e,tab){
   openPanel("CTO · "+e.name,body);
   document.querySelectorAll("[data-ctotab]").forEach(function(b){b.addEventListener("click",function(){openCTO(e,b.dataset.ctotab)})});
   if(tab==="dados"){
-    document.getElementById("tSave").addEventListener("click",function(){e.name=val("t_name")||e.name;e.splitter=val("t_splitter");e.online=val("t_online")==="1";e.ref=val("t_ref");e.obs=val("t_obs");syncPorts(e);save();renderAll();openCTO(e,"dados");toast("CTO salva: "+e.name)});
+    document.getElementById("tSave").addEventListener("click",function(){e.name=val("t_name")||e.name;e.splitter=val("t_splitter");e.online=val("t_online")==="1";e.ref=val("t_ref");e.obs=val("t_obs");var _sn=edSyncNodeToBoxSplitter(e);var _pr=_sn?edPruneOutSplices(e,_sn.id,parseInt(String(e.splitter).split(":")[1],10)||16):0;syncPorts(e);save();renderAll();openCTO(e,"dados");toast("CTO salva: "+e.name+(_pr?(" · "+_pr+" fusão(ões) de saída(s) removida(s) — o novo splitter tem menos saídas."):""))});
     document.getElementById("tDel").addEventListener("click",function(){delElement(e.id)});
     document.getElementById("tPower").addEventListener("click",function(){showPower({cto:e})});
   }
@@ -2142,7 +2142,11 @@ function qrModal(e){
   document.getElementById("qrDiag").addEventListener("click",function(){downloadPng(unifilarSVG(e,e._std||"ABNT"),e.name+"-diagrama.png")});
 }
 /* ---------- EDITOR DE CTO/CEO (diagrama) ---------- */
-var ED_SPLIT={"1:2":3.0,"1:4":6.5,"1:8":9.6,"1:16":13.3};
+/* Perdas do splitter balanceado (dB) — mesma tabela do VFL/Luz do POP:
+   1:2 = 3,0 · 1:4 = 6,5 · 1:8 = 9,6 · 1:16 = 13,3 · 1:32 = 16,5.
+   (A tabela SPLIT_LOSS, usada só pelo Cálculo de Potência manual, tem
+   outros valores — 13,7 no 1:16 — e não é usada pelo grafo de luz.) */
+var ED_SPLIT={"1:2":3.0,"1:4":6.5,"1:8":9.6,"1:16":13.3,"1:32":16.5};
 /* Splitter desbalanceado 1:2 RF — as 10 razões do original (sem 35/65, sem
    50/50, sem 1:4/1:8/1:16 desbalanceado): [razão, perda derivação, perda
    passagem] em dB. 2/98 calculado: -10*log10(%) + perda excedente da
@@ -2307,7 +2311,7 @@ function edFusPrune(){
   var nodeIds={};(edE.diagram?edE.diagram.nodes:[]).forEach(function(n){nodeIds[n.id]=n});
   edE.splices=edSplices().filter(function(s){
     if(s.kind==="fiber"){var c=cableIds[s.cableId];if(!c)return false;if(s.fiber<1||s.fiber>(c.fibers||0))return false}
-    if(s.kind==="out"&&!nodeIds[s.fromId])return false;
+    if(s.kind==="out"){var nd=nodeIds[s.fromId];if(!nd)return false;if(s.fromOut>edSplitterOuts(nd))return false}
     if(s.toKind==="fiber"){var tc=cableIds[s.toCableId];if(!tc)return false;if(s.toFiber<1||s.toFiber>(tc.fibers||0))return false}
     else if(s.toId&&!nodeIds[s.toId])return false;
     return true;
@@ -2343,10 +2347,15 @@ function edSplitterLabel(n){
 }
 /* Perda e % de UMA saída: desbalanceado 1:2 → saída 1 = passagem,
    saída 2 = derivação; balanceado → mesma perda ED_SPLIT em todas. */
-function edOutLoss(n,out){
+/* Perda e % de UMA saída. Precedência da proporção: ratio do nó do
+   splitter -> splitter da caixa (ficha) -> 1:16. Antes caía direto no
+   1:16 quando o nó não carregava a proporção — era o "13,3 dB em tudo":
+   a ficha dizia 1:8 e o grafo cobrava 13,3 dB. Desbalanceado 1:2 usa a
+   perda da saída (passagem 0,7 dB · derivação 10,5 dB no 10/90). */
+function edOutLoss(n,out,box){
   var u=edUnbalEntry(n);
   if(u)return out===1?{pct:u.thruPct,loss:u.thru}:{pct:u.tapPct,loss:u.tap};
-  var r=String(n.ratio||"1:16");
+  var r=String(n.ratio||(box&&box.splitter)||"1:16");
   return {pct:null,loss:ED_SPLIT[r]!=null?ED_SPLIT[r]:(+n.loss||0)};
 }
 function edFusTypeLossNum(t){return t==="mecanica"?0.5:0.02}
@@ -2523,6 +2532,10 @@ function edFusSyncList(){
 var edVFL=null;
 function edFmtDbm(v){return Number(v).toFixed(2).replace(".",",")+" dBm"}
 function edVFLPowerText(x,y,pw,anchor){return '<text x="'+x+'" y="'+y+'" font-size="10" font-weight="bold" text-anchor="'+(anchor||"middle")+'" fill="#e5484d" pointer-events="none" style="paint-order:stroke" stroke="#fff" stroke-width="3">'+esc(edFmtDbm(pw))+'</text>'}
+/* dBm da luz da OLT (âmbar) — o VFL usa vermelho. Sem o VFL ligado, cada
+   ponto aceso mostra a potência que chega nele, calculada pelo grafo
+   compartilhado (fonte − fusões − splitter real da caixa). */
+function edLightPowerText(x,y,pw,anchor){return '<text x="'+x+'" y="'+y+'" font-size="10" font-weight="bold" text-anchor="'+(anchor||"middle")+'" fill="#b45309" pointer-events="none" style="paint-order:stroke" stroke="#fff" stroke-width="3">'+esc(edFmtDbm(pw))+'</text>'}
 function edVFLKey(src){return src.kind==="fiber"?("f:"+src.cableId+":"+src.fiber):(src.kind==="in"?("i:"+src.nodeId):("o:"+src.nodeId+":"+src.out))}
 function edVFLKeyPos(key){
   var g=edFusGeom;if(!g)return null;
@@ -2550,7 +2563,7 @@ function edVFLPortLabel(key){
   var n=found?found.node:null;
   var where=(found&&found.box&&found.box!==edE)?" ("+found.box.name+")":"";
   if(p[0]==="i")return "Entrada do "+(n?edSplitterLabel(n):"splitter")+where;
-  var info=n?edOutLoss(n,+p[2]):{pct:null,loss:0};
+  var info=n?edOutLoss(n,+p[2],found?found.box:null):{pct:null,loss:0};
   return "Saída "+p[2]+" do "+(n?edSplitterLabel(n):"splitter")+(info.pct!=null?(" · "+info.pct+"%"):"")+where;
 }
 /* ---------- GRAFO DE LUZ (compartilhado por VFL e Luz do POP) ----------
@@ -2600,7 +2613,7 @@ function buildLightGraph(){
   edAllBoxes().forEach(function(b){
     (b.diagram&&b.diagram.nodes||[]).filter(function(n){return n.kind==="splitter"}).forEach(function(n){
       var outs=lightSplitterOuts(n,b);
-      for(var k=1;k<=outs;k++){var ol=edOutLoss(n,k).loss;addEdge("i:"+n.id,"o:"+n.id+":"+k,ol,{kind:"internal",node:n,out:k},true,0,ol)}
+      for(var k=1;k<=outs;k++){var ol=edOutLoss(n,k,b).loss;addEdge("i:"+n.id,"o:"+n.id+":"+k,ol,{kind:"internal",node:n,out:k},true,0,ol)}
     });
   });
   return adj;
@@ -2784,7 +2797,7 @@ function popLightKeyLabel(key){
   if(p[0]==="c"){var cl=S.elements.find(function(x){return x.id===p[1]});return "ONU · "+(cl?cl.name:"cliente")}
   var f=edFindNodeGlobal(p[1]);var n=f?f.node:null;var box=f?f.box:null;
   if(p[0]==="i")return (box?box.name:"Caixa")+" · entrada do "+(n?edSplitterLabel(n):"splitter");
-  var info=n?edOutLoss(n,+p[2]):{pct:null,loss:0};
+  var info=n?edOutLoss(n,+p[2],box):{pct:null,loss:0};
   return (box?box.name:"Caixa")+" · saída "+p[2]+(info.pct!=null?(" · "+info.pct+"%"):"")+" · −"+fmtDb(info.loss)+" dB";
 }
 function popLightOriginLabel(o){
@@ -3106,7 +3119,7 @@ function edFusHint(){
     return;
   }
   var noDrop=edClientsWithoutDrop();
-  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão."+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
+  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão. Clique no <b>nome do splitter</b> para trocar a proporção dele (ou removê-lo) — a luz é recalculada na hora."+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
 }
 function edRenderFus(){
   if(!edE)return;
@@ -3114,6 +3127,13 @@ function edRenderFus(){
   var g=edFusLayout();
   var vflTrace=(edVFL&&edVFL.src)?edVFLCompute():null;
   if(edVFL&&edVFL.src&&!vflTrace){edVFL.src=null;edVFL.inspect=null}
+  /* Luz da OLT (mesmo grafo do VFL, fonte +5 dBm): o dBm em cada ponto da
+     caixa, sem precisar ligar o VFL — entrada e cada saída de cada
+     splitter, cada fibra e a ONU do cliente. O VFL (vermelho) tem
+     prioridade quando está aceso; sem ele, a luz da OLT aparece em âmbar.
+     Convenção: cabo 0,00 dB · conectores 0,00 dB (igual ao VFL). */
+  var lightRes=popLightCompute();
+  var lightGlobal=lightRes?lightRes.global:{};
   var w=g.contentW/edFusZoom,h=g.contentH/edFusZoom;
   var s='<svg id="edSvg" viewBox="0 0 '+w+" "+h+'" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Gerenciar fusões da caixa" style="background:#fbfcfe">';
   s+='<defs><pattern id="edgrid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#e6ebf1" stroke-width="1"/></pattern></defs>';
@@ -3149,6 +3169,8 @@ function edRenderFus(){
       s+='<text x="'+d.x+'" y="'+(d.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="'+edFusTextOn(col)+'" pointer-events="none">'+d.n+'</text>';
       var fLit=vflTrace?vflTrace.ports["f:"+c.id+":"+d.n]:null;
       if(fLit){s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(d.x-14,d.y+3.5,fLit.power,"end")}
+      var fLight=(!vflTrace&&lightGlobal)?lightGlobal["f:"+c.id+":"+d.n]:null;
+      if(fLight)s+=edLightPowerText(d.x-14,d.y+3.5,fLight.power,"end");
     });
     if(cc.client&&cc.clientPos){
       var cp=cc.clientPos;
@@ -3157,6 +3179,8 @@ function edRenderFus(){
       s+='<text x="'+cp.x+'" y="'+(cp.y+4)+'" font-size="11" text-anchor="middle" pointer-events="none">👤</text>';
       s+='<text x="'+cp.x+'" y="'+(cp.y-15)+'" font-size="10.5" font-weight="bold" text-anchor="middle" fill="#2563eb" pointer-events="none">'+esc(String(cc.client.name).slice(0,20))+'</text>';
       if(cLit){s+='<circle cx="'+cp.x+'" cy="'+cp.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(cp.x+16,cp.y+3.5,cLit.power,"start")}
+      var cLight=(!vflTrace&&lightGlobal)?lightGlobal["c:"+cc.client.id]:null;
+      if(cLight)s+=edLightPowerText(cp.x+16,cp.y+3.5,cLight.power,"start");
       s+='</g>';
     }
     s+='</g>';
@@ -3165,7 +3189,7 @@ function edRenderFus(){
     var n=sp.node;
     s+='<g><rect x="'+sp.x+'" y="'+sp.y+'" width="'+sp.w+'" height="'+sp.h+'" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>';
     var spUnbal=edUnbalEntry(n);
-    s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+22)+'" font-size="14" font-weight="bold" fill="#17202b" pointer-events="none">'+esc(edSplitterLabel(n))+(spUnbal?"":(" · "+fmtDb(edOutLoss(n,1).loss)+" dB"))+'</text>';
+    s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+22)+'" font-size="14" font-weight="bold" fill="#17202b" style="cursor:pointer" data-spedit="'+n.id+'"><title>Clique para trocar este splitter (proporção) ou removê-lo — a luz é recalculada na hora</title>'+esc(edSplitterLabel(n))+(spUnbal?"":(" · "+fmtDb(edOutLoss(n,1,edE).loss)+" dB"))+' <tspan fill="#2563eb">✎</tspan></text>';
     s+='<text x="'+(sp.x+12)+'" y="'+(sp.y+40)+'" font-size="11" fill="#64748b" pointer-events="none">'+(spUnbal?("Deriv. "+fmtDb(spUnbal.tap)+" dB · Pass. "+fmtDb(spUnbal.thru)+" dB"):"Entrada à esquerda · saídas à direita")+'</text>';
     if(sp.outputs.length){
       var f0=sp.outputs[0],f1=sp.outputs[sp.outputs.length-1];
@@ -3176,11 +3200,14 @@ function edRenderFus(){
     s+='<circle cx="'+sp.input.x+'" cy="'+sp.input.y+'" r="8" fill="#111827" pointer-events="none"/>';
     s+='<text x="'+sp.input.x+'" y="'+(sp.input.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="#fff" pointer-events="none">1</text>';
     if(vflTrace&&vflTrace.ports["i:"+n.id]){s+='<circle cx="'+sp.input.x+'" cy="'+sp.input.y+'" r="13" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(sp.input.x+16,sp.input.y+3.5,vflTrace.ports["i:"+n.id].power,"start")}
+    var inLight=(!vflTrace&&lightGlobal)?lightGlobal["i:"+n.id]:null;
+    if(inLight)s+=edLightPowerText(sp.input.x+16,sp.input.y+3.5,inLight.power,"start");
     sp.outputs.forEach(function(o){
       var used=edSplices().some(function(sp2){return sp2.kind==="out"&&sp2.fromId===n.id&&sp2.fromOut===o.n});
       var sel=!!edFusSelSet["o:"+n.id+":"+o.n];
-      var oInfo=edOutLoss(n,o.n);
+      var oInfo=edOutLoss(n,o.n,edE);
       var oLit=vflTrace?vflTrace.ports["o:"+n.id+":"+o.n]:null;
+      var oLight=(!vflTrace&&lightGlobal)?lightGlobal["o:"+n.id+":"+o.n]:null;
       var oTitle="Saída "+o.n+" do "+edSplitterLabel(n)+(oInfo.pct!=null?(" · "+oInfo.pct+"% · -"+fmtDb(oInfo.loss)+" dB"):(" · -"+fmtDb(oInfo.loss)+" dB"));
       if(sel)s+='<rect x="'+(o.x-11)+'" y="'+(o.y-11)+'" width="22" height="22" rx="4" fill="none" stroke="#ff6a00" stroke-width="2.5" pointer-events="none"/>';
       if(spUnbal){
@@ -3188,7 +3215,7 @@ function edRenderFus(){
         s+='<g><title>'+esc(oTitle)+'</title>';
         s+='<circle cx="'+o.x+'" cy="'+o.y+'" r="10" fill="'+(black?"#111827":"#ffffff")+'" stroke="#111827" stroke-width="1.5" data-out="'+n.id+":"+o.n+'" style="cursor:pointer"/>';
         s+='<text x="'+o.x+'" y="'+(o.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="'+(black?"#fff":"#111827")+'" pointer-events="none">'+o.n+'</text>';
-        s+='<text x="'+(o.x+14)+'" y="'+(o.y+3.5)+'" font-size="10.5" font-weight="bold" fill="#17202b" pointer-events="none">'+o.n+' · '+oInfo.pct+'% · -'+fmtDb(oInfo.loss)+' dB'+(oLit?' <tspan fill="#e5484d">· '+esc(edFmtDbm(oLit.power))+'</tspan>':"")+'</text>';
+        s+='<text x="'+(o.x+14)+'" y="'+(o.y+3.5)+'" font-size="10.5" font-weight="bold" fill="#17202b" pointer-events="none">'+o.n+' · '+oInfo.pct+'% · -'+fmtDb(oInfo.loss)+' dB'+(oLit?' <tspan fill="#e5484d">· '+esc(edFmtDbm(oLit.power))+'</tspan>':(oLight?' <tspan fill="#b45309">· '+esc(edFmtDbm(oLight.power))+'</tspan>':""))+'</text>';
         if(oLit)s+='<circle cx="'+o.x+'" cy="'+o.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';
         s+='</g>';
       }else{
@@ -3196,6 +3223,7 @@ function edRenderFus(){
         s+='<rect x="'+(o.x-8)+'" y="'+(o.y-8)+'" width="16" height="16" rx="3" fill="'+(used?"#15803d":"#22c55e")+'" stroke="#15803d" data-out="'+n.id+":"+o.n+'" style="cursor:pointer"/>';
         s+='<text x="'+o.x+'" y="'+(o.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="#fff" pointer-events="none">'+o.n+'</text>';
         if(oLit)s+=edVFLPowerText(o.x+12,o.y+3.5,oLit.power,"start");
+        if(oLight)s+=edLightPowerText(o.x+12,o.y+3.5,oLight.power,"start");
         if(oLit)s+='<rect x="'+(o.x-11)+'" y="'+(o.y-11)+'" width="22" height="22" rx="4" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';
         s+='</g>';
       }
@@ -3226,7 +3254,8 @@ function edRenderFus(){
   }
   s+="</svg>";
   document.getElementById("edCanvas").innerHTML=s;
-  var edLight=popLightBoxPower(edE.id);
+  var edLight=null;
+  Object.keys(lightGlobal).forEach(function(k){var b=popLightKeyBox(k);if(b&&b.id===edE.id){var g2=lightGlobal[k];if(!edLight||g2.power>edLight.power)edLight={power:g2.power,origin:g2.origin,key:k}}});
   document.getElementById("edLoss").textContent="Gerenciar fusões · Fusões: "+edFusCount()+(g.cables.length?" · "+g.cables.length+" cabo(s) ligado(s)":" · nenhum cabo ligado")+(edLight?(" · 💡 Luz: "+edFmtDbm(edLight.power)+" ("+edLight.origin.pop.name+" · "+edLight.origin.olt.name+" "+edLight.origin.portLabel+")"):" · 💡 Sem sinal");
   edFusHint();
   edVFLUpdateBar();
@@ -3259,6 +3288,8 @@ function bindFusSvg(){
   svg.addEventListener("pointerdown",function(ev){
     var p=svgPoint(svg,ev);
     var t=ev.target;
+    var spEl=t.closest?t.closest("[data-spedit]"):null;
+    if(spEl){var _nd=(edE.diagram.nodes||[]).find(function(n){return n.id===spEl.dataset.spedit});if(_nd)edSplitterEditModal(_nd);return}
     var fEl=t.closest?t.closest("[data-fiber]"):null;
     var oEl=t.closest?t.closest("[data-out]"):null;
     var iEl=t.closest?t.closest("[data-in]"):null;
@@ -3413,12 +3444,125 @@ function edAddNode(node){
   edRender();
 }
 function edSelectedNodes(){return edE.diagram.nodes.filter(function(n){return edSelSet[n.id]})}
+/* Desvincula a porta do cliente quando o drop dele perde a última fusão
+   que o alimentava (splitter que encolheu ou foi removido). kept é a
+   lista de fusões que ficam. */
+function edMaybeUnlinkClientPort(box,kept,cableId,outN){
+  if(!box||!box.ports)return;
+  if(kept.some(function(k){return k.toKind==="fiber"&&k.toCableId===cableId}))return;
+  var c=cabs().find(function(x){return x.id===cableId});
+  var cl=c?edCableClient(c):null;
+  if(!cl)return;
+  var p=box.ports[outN-1];
+  if(p&&p.clientId===cl.id)p.clientId="";
+}
+/* Remove as fusões das saídas que deixaram de existir quando o splitter
+   encolhe (ex.: 1:16 -> 1:8 tira as fusões das saídas 9..16) e desvincula
+   a porta do cliente quando o drop dele era uma delas. Devolve quantas
+   fusões foram removidas. */
+function edPruneOutSplices(box,nodeId,maxOut){
+  if(!box||!Array.isArray(box.splices))return 0;
+  var kept=box.splices.filter(function(sp){return !(sp.kind==="out"&&sp.fromId===nodeId&&sp.fromOut>maxOut)});
+  var dropped=box.splices.length-kept.length;
+  if(!dropped)return 0;
+  box.splices.forEach(function(sp){
+    if(sp.kind==="out"&&sp.fromId===nodeId&&sp.fromOut>maxOut&&sp.toKind==="fiber")edMaybeUnlinkClientPort(box,kept,sp.toCableId,sp.fromOut);
+  });
+  box.splices=kept;
+  return dropped;
+}
+/* Splitter principal da caixa: o primeiro splitter BALANCEADO do diagrama
+   (o 1:2 desbalanceado de cascata não é o principal — ele só reparte o
+   ramal). A ficha (e.splitter) e o nó do diagrama são a MESMA informação;
+   as duas funções abaixo mantêm os dois lados iguais:
+   edSyncBoxSplitterFromNodes (nó -> ficha, ao salvar no editor) e
+   edSyncNodeToBoxSplitter (ficha -> nó, ao salvar na ficha ou ao abrir o
+   editor — cura as caixas cuja ficha foi trocada sem o nó acompanhar,
+   que era o "1:16 em tudo"). */
+function edSyncBoxSplitterFromNodes(){
+  if(!edE)return;
+  var firstSplitter=edE.diagram.nodes.find(function(n){return n.kind==="splitter"&&n.ratio&&!edUnbalEntry(n)&&ED_SPLIT[n.ratio]});
+  if(firstSplitter){edE.splitter=firstSplitter.ratio;syncPorts(edE)}
+}
+function edSyncNodeToBoxSplitter(e){
+  if(!e||!e.diagram||!e.diagram.nodes)return null;
+  if(ED_SPLIT[e.splitter]==null)return null;
+  var n=e.diagram.nodes.find(function(x){return x.kind==="splitter"&&x.ratio&&!edUnbalEntry(x)&&ED_SPLIT[x.ratio]});
+  if(!n)return null;
+  var r=e.splitter;
+  n.ratio=r;delete n.unbal;n.label="Splitter "+r;n.sub=fmtDb(ED_SPLIT[r])+" dB";n.loss=ED_SPLIT[r];
+  return n;
+}
+/* Troca a proporção do splitter instalado (editor de Gerenciar fusões).
+   A luz é recalculada na hora pelo edRender() — o grafo lê o ratio do nó. */
+function edSplitterApplyChange(node,mode,ratio,uratio){
+  if(!edE||!node)return;
+  var newRatio,newUnbal=null,newLabel,newSub,newLoss;
+  if(mode==="bal"){
+    newRatio=ratio||"1:16";
+    if(ED_SPLIT[newRatio]==null)newRatio="1:16";
+    newLabel="Splitter "+newRatio;newSub=fmtDb(ED_SPLIT[newRatio])+" dB";newLoss=ED_SPLIT[newRatio];
+  }else{
+    var u=ED_UNBAL.find(function(x){return x[0]===uratio})||ED_UNBAL.find(function(x){return x[0]==="10/90"});
+    newRatio="1:2";newUnbal=u[0];
+    newLabel="Splitter 1:2 "+u[0];newSub="Deriv. "+fmtDb(u[1])+" dB · Pass. "+fmtDb(u[2])+" dB";newLoss=u[1];
+  }
+  var outs=parseInt(newRatio.split(":")[1],10)||16;
+  var pruned=edPruneOutSplices(edE,node.id,outs);
+  node.ratio=newRatio;
+  if(newUnbal)node.unbal=newUnbal;else delete node.unbal;
+  node.label=newLabel;node.sub=newSub;node.loss=newLoss;
+  edSyncBoxSplitterFromNodes();
+  edFusSyncList();
+  edRender();
+  var lp=popLightBoxPower(edE.id);
+  toast("Splitter trocado para "+newLabel+" ("+newSub+")."+(pruned?(" "+pruned+" fusão(ões) de saída(s) removida(s) — o novo splitter tem menos saídas."):"")+(lp?(" Luz chegando na caixa: "+edFmtDbm(lp.power)+"."):" A luz foi recalculada."));
+}
+/* Modal de troca do splitter (abre clicando no nome dele no desenho). */
+function edSplitterEditModal(node){
+  if(!edE||!node)return;
+  var isUnbal=!!edUnbalEntry(node);
+  var curLoss=isUnbal?("derivação "+fmtDb(edUnbalEntry(node).tap)+" dB · passagem "+fmtDb(edUnbalEntry(node).thru)+" dB"):fmtDb(edOutLoss(node,1,edE).loss)+" dB";
+  openChooser("Trocar splitter — "+edSplitterLabel(node),
+   '<p class="note">Splitter instalado nesta caixa: <b>'+esc(edSplitterLabel(node))+'</b> · perda '+curLoss+'. Ao trocar, a luz é recalculada na hora com a perda do novo splitter — o valor aparece na entrada e em cada saída dele.</p>'+
+   '<div class="tabs2"><button id="spBal" class="'+(isUnbal?"":"active")+'">Balanceado</button><button id="spUnbal" class="'+(isUnbal?"active":"")+'">Desbalanceado</button></div>'+
+   '<div id="spBalBox" style="display:'+(isUnbal?"none":"block")+'"><div class="f"><label>Relação do splitter</label><select id="sp_ratio">'+Object.keys(ED_SPLIT).map(function(r){return '<option value="'+r+'"'+(String(node.ratio)===r&&!isUnbal?" selected":"")+'>'+r+" — "+fmtDb(ED_SPLIT[r])+" dB</option>"}).join("")+"</select></div></div>"+
+   '<div id="spUnbalBox" style="display:'+(isUnbal?"block":"none")+'"><div class="f"><label>Splitter desbalanceado 1:2 — razão (derivação / passagem)</label><select id="sp_uratio">'+ED_UNBAL.map(function(u){return '<option value="'+u[0]+'"'+(node.unbal===u[0]?" selected":"")+'>'+u[0]+" — derivação "+fmtDb(u[1])+" dB · passagem "+fmtDb(u[2])+" dB</option>"}).join("")+"</select></div></div>"+
+   '<div class="actions"><button class="btn primary" id="spEditOk">Salvar alteração</button><button class="btn danger" id="spEditDel">Remover splitter</button><button class="btn" onclick="closeModal()">Cancelar</button></div>');
+  var mode=isUnbal?"unbal":"bal";
+  document.getElementById("spBal").addEventListener("click",function(){mode="bal";this.classList.add("active");document.getElementById("spUnbal").classList.remove("active");document.getElementById("spBalBox").style.display="block";document.getElementById("spUnbalBox").style.display="none"});
+  document.getElementById("spUnbal").addEventListener("click",function(){mode="unbal";this.classList.add("active");document.getElementById("spBal").classList.remove("active");document.getElementById("spBalBox").style.display="none";document.getElementById("spUnbalBox").style.display="block"});
+  document.getElementById("spEditOk").addEventListener("click",function(){var r=val("sp_ratio"),u=val("sp_uratio");closeModal();edSplitterApplyChange(node,mode,r,u)});
+  document.getElementById("spEditDel").addEventListener("click",function(){closeModal();edSplitterRemoveAsk(node)});
+}
+/* Remoção do splitter (com confirmação): tira o nó, as fusões ligadas a
+   ele e os vínculos de porta dos drops que ele alimentava. */
+function edSplitterRemoveAsk(node){
+  if(!edE||!node)return;
+  var outs=edSplitterOuts(node);
+  var used=edSplices().filter(function(sp){return (sp.kind==="out"&&sp.fromId===node.id)||sp.toId===node.id}).length;
+  openChooser("Remover splitter — "+edSplitterLabel(node),
+   '<p class="note">O splitter <b>'+esc(edSplitterLabel(node))+'</b> ('+outs+' saídas) será removido desta caixa.'+(used?(' <b style="color:#b45309">'+used+' fusão(ões) ligada(s) a ele também serão removidas.</b>'):'')+' A luz é recalculada na hora.</p>'+
+   '<div class="actions"><button class="btn danger" id="spRemOk">Remover splitter</button><button class="btn" onclick="closeModal()">Cancelar</button></div>');
+  document.getElementById("spRemOk").addEventListener("click",function(){
+    closeModal();
+    var removed=edE.splices.filter(function(sp){return (sp.kind==="out"&&sp.fromId===node.id)||sp.toId===node.id});
+    var kept=edE.splices.filter(function(sp){return !((sp.kind==="out"&&sp.fromId===node.id)||sp.toId===node.id)});
+    removed.forEach(function(sp){if(sp.kind==="out"&&sp.toKind==="fiber")edMaybeUnlinkClientPort(edE,kept,sp.toCableId,sp.fromOut)});
+    edE.splices=kept;
+    edE.diagram.nodes=edE.diagram.nodes.filter(function(n){return n.id!==node.id});
+    edE.diagram.links=(edE.diagram.links||[]).filter(function(l){return l.a!==node.id&&l.b!==node.id});
+    edSyncBoxSplitterFromNodes();
+    edFusSyncList();
+    edRender();
+    toast("Splitter removido: "+edSplitterLabel(node)+". Luz recalculada.");
+  });
+}
 function edSaveDraft(exitAfter){
   if(!edE)return;
   edE.name=val("edName")||edE.name;
   edE.status=document.getElementById("edStatus").value;
-  var firstSplitter=edE.diagram.nodes.find(function(n){return n.kind==="splitter"&&n.ratio&&!edUnbalEntry(n)&&ED_SPLIT[n.ratio]});
-  if(firstSplitter){edE.splitter=firstSplitter.ratio;syncPorts(edE)}
+  edSyncBoxSplitterFromNodes();
   edFusSyncList();
   hist(edE,"Diagrama salvo ("+edE.diagram.nodes.length+" itens · atenuação "+fmtDb(edTotalLoss().toFixed(2))+" dB)");
   save();renderAll();
@@ -3433,7 +3577,13 @@ function edSyncHeader(){
   document.getElementById("edStatus").value=edE.status||"projeto";
 }
 function openBoxEditor(e){
-  edE=e;ensureDiagram(e);closePanel();
+  edE=e;ensureDiagram(e);
+  /* A ficha e o nó do splitter são a mesma informação: se a ficha foi
+     trocada sem o nó acompanhar (o "1:16 em tudo"), o nó é alinhado à
+     ficha ao abrir o editor — a luz passa a usar a proporção certa. */
+  var _healed=edSyncNodeToBoxSplitter(e);
+  if(_healed)edPruneOutSplices(e,_healed.id,parseInt(String(e.splitter).split(":")[1],10)||16);
+  closePanel();
   edSel=null;edSelSet={};edUndo=[];edRedo=[];edOTDR=false;edView={x:0,y:0,w:1000,h:600};
   edSnapshot=JSON.stringify({diagram:e.diagram,splices:e.splices||[],name:e.name,status:e.status,splitter:e.splitter});
   edTab="fus";edFusZoom=1;edFusSelSet={};edFusTool=null;edFusDrag=null;edFusStroke=null;edFusUndo=[];edFusRedo=[];edVFL=null;
