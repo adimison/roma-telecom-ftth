@@ -71,6 +71,13 @@ nav.menu button .ic{width:20px;text-align:center;flex:0 0 20px}
 .tool:hover{background:#f1f4f8}
 .tool.active{background:var(--orange);color:#fff}
 #hint{position:absolute;top:78px;left:50%;transform:translateX(-50%);z-index:890;background:#17202b;color:#fff;font-size:13px;font-weight:700;padding:9px 16px;border-radius:99px;box-shadow:0 6px 20px rgba(0,0,0,.25);display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#cableBar{position:absolute;top:128px;left:50%;transform:translateX(-50%);z-index:895;background:#fff;border-radius:14px;box-shadow:0 8px 28px rgba(15,30,50,.2);padding:9px 12px 11px;display:none;max-width:calc(100% - 16px)}
+#cableBar.open{display:block}
+#cableBar .cb-title{display:block;font-size:11px;font-weight:800;letter-spacing:.07em;color:var(--muted);margin:0 2px 7px}
+#cableBar .cb-opts{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.cb-opt{display:flex;align-items:center;gap:7px;border:2px solid var(--line);background:#fff;border-radius:99px;padding:7px 13px;font-weight:800;font-size:13px;color:#33404f;min-height:40px}
+.cb-opt .dot{width:22px;height:5px;border-radius:99px;flex:0 0 22px}
+.cb-opt.sel{border-color:var(--ink);background:#f4f6f9}
 .maptype{position:absolute;left:12px;bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding)));z-index:900;background:#fff;border:0;border-radius:12px;box-shadow:0 6px 22px rgba(15,30,50,.18);display:flex;align-items:center;gap:10px;padding:9px 14px;text-align:left;min-height:52px}
 .maptype .thumb{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,#bcd8a8 0 40%,#e8e2c8 40% 65%,#9fc3e8 65%);border:1px solid var(--line);flex:0 0 34px}
 .maptype.sat .thumb{background:linear-gradient(135deg,#3f5a36 0 45%,#6b7f4e 45% 70%,#2c4a63 70%)}
@@ -108,8 +115,8 @@ nav.menu button .ic{width:20px;text-align:center;flex:0 0 20px}
 /* DRAWER / PANELS */
 .scrim{position:fixed;inset:0;background:rgba(13,20,30,.45);z-index:1500;display:none}
 .scrim.open{display:block}
-.panel{position:fixed;top:0;right:0;height:100dvh;width:min(560px,100vw);background:#fff;z-index:1600;transform:translateX(105%);transition:transform .22s ease,visibility .22s;display:flex;flex-direction:column;box-shadow:-12px 0 40px rgba(0,0,0,.2);visibility:hidden}
-.panel.open{transform:none;visibility:visible}
+.panel{position:fixed;top:0;right:0;height:100dvh;width:min(560px,100vw);background:#fff;z-index:1600;transform:translateX(105%);transition:transform .22s ease;display:flex;flex-direction:column;box-shadow:-12px 0 40px rgba(0,0,0,.2);pointer-events:none}
+.panel.open{transform:none;pointer-events:auto}
 .panel header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .panel header h2{font-size:17px;margin:0;flex:1}
 .panel header .x{border:1px solid var(--line);background:#fff;border-radius:9px;width:40px;height:40px;font-size:16px}
@@ -161,6 +168,7 @@ svg text{font-family:inherit}
  #menuBtn{display:grid;place-items:center;position:absolute;top:12px;left:12px;z-index:950;width:48px;height:48px;border-radius:12px;border:0;background:#fff;box-shadow:0 8px 24px rgba(15,30,50,.2);font-size:20px}
  .toolbar{top:70px;left:8px;right:8px;transform:none;max-width:none}
  #hint{top:136px}
+ #cableBar{top:190px}
  #layers{display:none;top:70px;right:8px;width:min(272px,calc(100vw - 16px))}
  #layers.open{display:block}
  .layersbtn{display:block;position:absolute;top:12px;right:12px;z-index:950;background:#fff;border:0;border-radius:12px;box-shadow:0 8px 24px rgba(15,30,50,.2);padding:10px 14px;font-weight:800;font-size:13px;min-height:48px}
@@ -227,6 +235,15 @@ svg text{font-family:inherit}
    <button class="tool" data-tool="reserva"><span class="ic">◉</span>Reserva</button>
   </div>
   <div id="hint"></div>
+  <div id="cableBar" role="group" aria-label="Tipo de cabo">
+   <span class="cb-title">TIPO DE CABO</span>
+   <div class="cb-opts">
+    <button class="cb-opt" data-ctype="drop"><span class="dot" style="background:#d97706"></span>Cabo Drop</button>
+    <button class="cb-opt" data-ctype="f6"><span class="dot" style="background:#2563eb"></span>6 fibras</button>
+    <button class="cb-opt sel" data-ctype="f12"><span class="dot" style="background:#12a150"></span>12 fibras</button>
+    <button class="cb-opt" data-ctype="f32"><span class="dot" style="background:#7c3aed"></span>32 fibras</button>
+   </div>
+  </div>
   <div id="layers">
    <div class="tabs"><button class="active" data-ltab="camadas">⧉ Camadas</button><button data-ltab="arvore">☰ Árvore</button></div>
    <div class="body" id="camadasBody">
@@ -277,6 +294,36 @@ function haversine(a,b){var R=6371000,dLa=(b[0]-a[0])*Math.PI/180,dLo=(b[1]-a[1]
 function cableLen(pts){var t=0;for(var i=1;i<pts.length;i++)t+=haversine(pts[i-1],pts[i]);return t}
 function fmtM(m){return m>=1000?(m/1000).toFixed(2).replace(".",",")+" km":Math.round(m)+" m"}
 function fmtR(v){return "R$ "+Number(v||0).toFixed(2).replace(".",",").replace(/\B(?=(\d{3})+(?!\d))/g,".")}
+
+/* ============ TIPOS DE CABO ============ */
+var CABLE_TYPES={
+ drop:{label:"Cabo Drop",fibers:1,color:"#d97706",weight:2,dash:"6 4"},
+ f6:{label:"Cabo 6 fibras",fibers:6,color:"#2563eb",weight:3,dash:null},
+ f12:{label:"Cabo 12 fibras",fibers:12,color:"#12a150",weight:4,dash:null},
+ f32:{label:"Cabo 32 fibras",fibers:32,color:"#7c3aed",weight:5.5,dash:null}
+};
+function cableTypeKey(c){
+  if(!c)return null;
+  if(c.ctype&&CABLE_TYPES[c.ctype])return c.ctype;
+  if(c.ctype==="Drop")return "drop";
+  return null;
+}
+function cableTypeLabel(c){
+  var k=cableTypeKey(c);
+  if(k)return CABLE_TYPES[k].label;
+  if(c.ctype)return String(c.ctype);
+  return "Cabo "+(c.fibers||0)+" fibras";
+}
+function cableStyle(c){
+  var k=cableTypeKey(c);
+  if(k){var t=CABLE_TYPES[k];return {color:t.color,weight:t.weight,dashArray:t.dash||undefined}}
+  return {color:c.color||"#2563eb",weight:3.5,dashArray:undefined};
+}
+function cableLinksText(c){
+  if(!c.links||!c.links.length)return "";
+  var names=c.links.map(function(id){var e=S.elements.find(function(x){return x.id===id});return e?e.name:null}).filter(Boolean);
+  return names.length?names.join(" → "):"";
+}
 
 /* ============ MAPA — Esri World Street Map (rua) + Esri World Imagery (satélite); CARTO só como último fallback ============ */
 var CENTER=[-2.2448,-49.4955];
@@ -343,7 +390,7 @@ document.querySelectorAll("[data-ltab]").forEach(function(b){
 function renderTree(){
   var list=els();
   if(!list.length){document.getElementById("treeBody").innerHTML='<p class="note">Nenhum elemento neste projeto ainda. Use a barra de ferramentas no topo do mapa para adicionar.</p>';return}
-  document.getElementById("treeBody").innerHTML=list.map(function(e){return '<div class="titem"><span>'+typeIcon(e.type)+" "+esc(e.name)+'</span><button data-goto="'+e.id+'">Ver</button></div>'}).join("")+cabs().map(function(c){return '<div class="titem"><span>∿ '+esc(c.name)+'</span><button data-gotocabo="'+c.id+'">Ver</button></div>'}).join("");
+  document.getElementById("treeBody").innerHTML=list.map(function(e){return '<div class="titem"><span>'+typeIcon(e.type)+" "+esc(e.name)+'</span><button data-goto="'+e.id+'">Ver</button></div>'}).join("")+cabs().map(function(c){return '<div class="titem"><span>∿ '+esc(c.name)+' · '+esc(cableTypeLabel(c))+'</span><button data-gotocabo="'+c.id+'">Ver</button></div>'}).join("");
   document.querySelectorAll("[data-goto]").forEach(function(b){b.addEventListener("click",function(){var e=els().find(function(x){return x.id===b.dataset.goto});if(e){map.setView([e.lat,e.lng],18);openElement(e.id)}})});
   document.querySelectorAll("[data-gotocabo]").forEach(function(b){b.addEventListener("click",function(){var c=cabs().find(function(x){return x.id===b.dataset.gotocabo});if(c&&c.points.length)map.setView(c.points[0],17)})});
 }
@@ -368,7 +415,7 @@ function renderAll(){
     var m=TYPE_META[e.type];if(!m)return;
     var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'">'+m.txt+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
     var mk=L.marker([e.lat,e.lng],{icon:icon});
-    mk.on("click",function(){if(tool==="select")openElement(e.id)});
+    mk.on("click",function(){if(tool==="select")openElement(e.id);else if(tool==="cabo")addCablePoint(e.lat,e.lng,e.id,e.name)});
     mk.addTo(groups[m.group]);markerById[e.id]=mk;
     if(S.display.rotulos){var lbl=L.marker([e.lat,e.lng],{icon:L.divIcon({className:"",html:'<div class="lbl">'+esc(e.name)+"</div>",iconSize:null,iconAnchor:[-20,-14]}),interactive:false});lbl.addTo(groups[m.group])}
     if(S.display.raio&&(e.type==="cto")){L.circle([e.lat,e.lng],{radius:300,color:"#ff6a00",weight:1,fillColor:"#ff6a00",fillOpacity:.06}).addTo(groups[m.group])}
@@ -376,9 +423,10 @@ function renderAll(){
   });
   cabs().forEach(function(c){
     if(c.points.length<2)return;
-    var line=L.polyline(c.points,{color:c.color||"#2563eb",weight:3.5});
+    var st=cableStyle(c);
+    var line=L.polyline(c.points,{color:st.color,weight:st.weight,dashArray:st.dashArray});
     line.on("click",function(){if(tool==="select")openCable(c.id)});
-    line.bindTooltip(esc(c.name)+" · "+fmtM(cableLen(c.points)),{sticky:true});
+    line.bindTooltip(esc(c.name)+" · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points)),{sticky:true});
     line.addTo(groups.cabos);
   });
   ars().forEach(function(a){
@@ -407,9 +455,11 @@ document.getElementById("projSel").addEventListener("change",function(){S.active
 <script>
 /* ============ FERRAMENTAS DO MAPA ============ */
 var tool="select",drawPts=[],drawLine=null,drawPoly=null;
-var TOOL_HINTS={select:"",cto:"Toque no mapa para adicionar: CTO",ceo:"Toque no mapa para adicionar: CEO",pop:"Toque no mapa para adicionar: POP",poste:"Toque no mapa para adicionar: Poste",torre:"Toque no mapa para adicionar: Torre",duto:"Toque no mapa para adicionar: Duto",cliente:"Toque no mapa para adicionar: Cliente",reserva:"Toque no mapa para adicionar: Reserva Técnica",cabo:"Toque no mapa para marcar os pontos do cabo. Toque em “Concluir cabo” quando terminar.",area:"Toque no mapa para marcar os cantos da área. Toque em “Concluir área” quando terminar."};
+var cableType="f12",drawEls=[],lastPtAt=0;
+var TOOL_HINTS={select:"",cto:"Toque no mapa para adicionar: CTO",ceo:"Toque no mapa para adicionar: CEO",pop:"Toque no mapa para adicionar: POP",poste:"Toque no mapa para adicionar: Poste",torre:"Toque no mapa para adicionar: Torre",duto:"Toque no mapa para adicionar: Duto",cliente:"Toque no mapa para adicionar: Cliente",reserva:"Toque no mapa para adicionar: Reserva Técnica",cabo:"Escolha o tipo de cabo e toque nos elementos para ligar em cadeia (ex.: POP → CEO → CTO → cliente). Toque no mapa para um ponto livre e em “Concluir” ao terminar.",area:"Toque no mapa para marcar os cantos da área. Toque em “Concluir área” quando terminar."};
 function setTool(t){
-  tool=t;drawPts=[];if(drawLine){map.removeLayer(drawLine);drawLine=null}if(drawPoly){map.removeLayer(drawPoly);drawPoly=null}
+  tool=t;drawPts=[];drawEls=[];lastPtAt=0;if(drawLine){map.removeLayer(drawLine);drawLine=null}if(drawPoly){map.removeLayer(drawPoly);drawPoly=null}
+  document.getElementById("cableBar").classList.toggle("open",t==="cabo");
   document.querySelectorAll(".tool").forEach(function(b){b.classList.toggle("active",b.dataset.tool===t)});
   var h=document.getElementById("hint");
   if(TOOL_HINTS[t]){h.innerHTML=esc(TOOL_HINTS[t])+((t==="cabo"||t==="area")?' <button class="btn small primary" id="finishDraw" style="margin-left:8px">Concluir</button> <button class="btn small" id="cancelDraw">Cancelar</button>':"");h.style.display="block";
@@ -418,10 +468,37 @@ function setTool(t){
   } else h.style.display="none";
 }
 document.querySelectorAll(".tool").forEach(function(b){b.addEventListener("click",function(){setTool(b.dataset.tool)})});
+document.querySelectorAll(".cb-opt").forEach(function(b){
+  b.addEventListener("click",function(){
+    cableType=b.dataset.ctype;
+    document.querySelectorAll(".cb-opt").forEach(function(x){x.classList.toggle("sel",x===b)});
+    updateDrawLine();
+    toast("Tipo de cabo: "+CABLE_TYPES[cableType].label+". Toque nos elementos para ligar.");
+  });
+});
+function updateDrawLine(){
+  if(!drawPts.length)return;
+  var t=CABLE_TYPES[cableType];
+  if(drawLine){drawLine.setLatLngs(drawPts);drawLine.setStyle({color:t.color,weight:t.weight,dashArray:t.dash||undefined})}
+  else drawLine=L.polyline(drawPts,{color:t.color,weight:t.weight,dashArray:t.dash||undefined}).addTo(map);
+}
+function addCablePoint(lat,lng,elId,elName){
+  var now=Date.now();
+  if(drawPts.length&&now-lastPtAt<600){
+    var lp=drawPts[drawPts.length-1];
+    if(haversine(lp,[lat,lng])<15){
+      if(elId){drawPts[drawPts.length-1]=[lat,lng];drawEls[drawEls.length-1]=elId;updateDrawLine();toast("Conectado a "+elName+" — toque no próximo elemento para continuar a ligação.")}
+      lastPtAt=now;return;
+    }
+  }
+  drawPts.push([lat,lng]);drawEls.push(elId||null);lastPtAt=now;
+  if(elId)toast("Conectado a "+elName+" — toque no próximo elemento para continuar a ligação.");
+  updateDrawLine();
+}
 map.on("click",function(ev){
   if(tool==="select")return;
   var lat=ev.latlng.lat,lng=ev.latlng.lng;
-  if(tool==="cabo"){drawPts.push([lat,lng]);if(drawLine)drawLine.setLatLngs(drawPts);else drawLine=L.polyline(drawPts,{color:"#2563eb",weight:3,dashArray:"6 4"}).addTo(map);return}
+  if(tool==="cabo"){addCablePoint(lat,lng,null);return}
   if(tool==="area"){drawPts.push([lat,lng]);if(drawPoly)drawPoly.setLatLngs(drawPts);else drawPoly=L.polygon(drawPts,{color:"#ff6a00",weight:2,fillOpacity:.1}).addTo(map);return}
   createElement(tool,lat,lng);
 });
@@ -429,8 +506,14 @@ function finishDraw(){
   if(tool==="cabo"){
     if(drawPts.length<2){toast("Marque pelo menos 2 pontos para o cabo.");return}
     var pts=drawPts.slice();
-    openModal("Novo cabo",'<div class="f"><label>Nome do cabo</label><input id="m_name" value="CABO-'+String(cabs().length+1).padStart(2,"0")+'"></div><div class="frow"><div class="f"><label>Quantidade de fibras</label><select id="m_fibers"><option>6</option><option>12</option><option selected>24</option><option>36</option><option>48</option><option>72</option><option>144</option></select></div><div class="f"><label>Tipo</label><select id="m_ctype"><option>ASU aéreo</option><option>AS80</option><option>Subterrâneo</option><option>Drop</option></select></div></div><p class="note">Comprimento calculado pelo trajeto: <b>'+fmtM(cableLen(pts))+'</b></p>',
-    function(){var c={id:uid(),projectId:S.active,name:val("m_name")||"Cabo",fibers:+val("m_fibers"),ctype:val("m_ctype"),color:"#2563eb",points:pts};S.cables.push(c);save();renderAll();toast("Cabo criado: "+c.name+" ("+fmtM(cableLen(pts))+")")});
+    var links=drawEls.filter(Boolean);
+    var linkNames=links.map(function(id){var e=S.elements.find(function(x){return x.id===id});return e?e.name:null}).filter(Boolean);
+    var typeOpts=Object.keys(CABLE_TYPES).map(function(k){return '<option value="'+k+'" '+(k===cableType?"selected":"")+">"+CABLE_TYPES[k].label+"</option>"}).join("");
+    var fibOpts=[1,6,12,24,32,36,48,72,144].map(function(n){return "<option "+(n===CABLE_TYPES[cableType].fibers?"selected":"")+">"+n+"</option>"}).join("");
+    openModal("Novo cabo",'<div class="f"><label>Nome do cabo</label><input id="m_name" value="CABO-'+String(cabs().length+1).padStart(2,"0")+'"></div><div class="frow"><div class="f"><label>Tipo de cabo</label><select id="m_ctype">'+typeOpts+'</select></div><div class="f"><label>Quantidade de fibras</label><select id="m_fibers">'+fibOpts+'</select></div></div>'+(linkNames.length?'<p class="note">Liga: <b>'+esc(linkNames.join(" → "))+'</b></p>':"")+'<p class="note">Comprimento calculado pelo trajeto: <b>'+fmtM(cableLen(pts))+'</b></p>',
+    function(){var k=val("m_ctype");var c={id:uid(),projectId:S.active,name:val("m_name")||"Cabo",fibers:+val("m_fibers"),ctype:k,color:CABLE_TYPES[k].color,points:pts,links:links};S.cables.push(c);save();renderAll();toast("Cabo criado: "+c.name+" · "+CABLE_TYPES[k].label+" ("+fmtM(cableLen(pts))+")")});
+    var ctSel=document.getElementById("m_ctype");
+    if(ctSel)ctSel.addEventListener("change",function(){var f=document.getElementById("m_fibers");if(f)f.value=String(CABLE_TYPES[ctSel.value].fibers)});
   }
   if(tool==="area"){
     if(drawPts.length<3){toast("Marque pelo menos 3 pontos para a área.");return}
@@ -478,11 +561,13 @@ document.getElementById("modal").addEventListener("click",function(e){if(e.targe
 function openPanel(title,html){
   document.getElementById("panelTitle").textContent=title;
   document.getElementById("panelContent").innerHTML=html;
-  document.getElementById("panel").classList.add("open");
+  var p=document.getElementById("panel");
+  p.classList.add("open");p.removeAttribute("inert");
   document.getElementById("scrim").classList.add("open");
   if(window.innerWidth<=860)document.getElementById("sidebar").classList.remove("open");
 }
-function closePanel(){document.getElementById("panel").classList.remove("open");document.getElementById("scrim").classList.remove("open")}
+function closePanel(){var p=document.getElementById("panel");p.classList.remove("open");p.setAttribute("inert","");document.getElementById("scrim").classList.remove("open")}
+document.getElementById("panel").setAttribute("inert","");
 document.getElementById("panelClose").addEventListener("click",closePanel);
 document.getElementById("scrim").addEventListener("click",closePanel);
 
@@ -540,12 +625,18 @@ function openCliente(e){
 }
 function openCable(id){
   var c=S.cables.find(function(x){return x.id===id});if(!c)return;
+  var curKey=cableTypeKey(c);
+  var typeOpts=(curKey?"":'<option value="" selected>'+esc(cableTypeLabel(c))+" (atual)</option>")+Object.keys(CABLE_TYPES).map(function(k){return '<option value="'+k+'" '+(k===curKey?"selected":"")+">"+CABLE_TYPES[k].label+"</option>"}).join("");
+  var linksTxt=cableLinksText(c);
   openPanel("Cabo · "+c.name,
    '<div class="f"><label>Nome</label><input id="cb_name" value="'+esc(c.name)+'"></div>'+
-   '<div class="frow"><div class="f"><label>Fibras</label><select id="cb_fibers">'+[6,12,24,36,48,72,144].map(function(n){return '<option '+(c.fibers===n?"selected":"")+">"+n+"</option>"}).join("")+'</select></div><div class="f"><label>Tipo</label><input id="cb_type" value="'+esc(c.ctype||"")+'"></div></div>'+
+   '<div class="frow"><div class="f"><label>Tipo de cabo</label><select id="cb_ctype">'+typeOpts+'</select></div><div class="f"><label>Fibras</label><select id="cb_fibers">'+[1,6,12,24,32,36,48,72,144].map(function(n){return '<option '+(c.fibers===n?"selected":"")+">"+n+"</option>"}).join("")+'</select></div></div>'+
+   (linksTxt?'<p class="note">Liga: <b>'+esc(linksTxt)+'</b></p>':"")+
    '<p class="note">Comprimento pelo trajeto no mapa: <b>'+fmtM(cableLen(c.points))+"</b> · "+c.points.length+' pontos</p>'+
    '<div class="actions"><button class="btn primary" id="cbSave">Salvar</button><button class="btn danger" id="cbDel">Excluir cabo</button></div>');
-  document.getElementById("cbSave").addEventListener("click",function(){c.name=val("cb_name")||c.name;c.fibers=+val("cb_fibers");c.ctype=val("cb_type");save();renderAll();closePanel();toast("Cabo salvo.")});
+  var ctSel=document.getElementById("cb_ctype");
+  ctSel.addEventListener("change",function(){if(ctSel.value){var f=document.getElementById("cb_fibers");if(f)f.value=String(CABLE_TYPES[ctSel.value].fibers)}});
+  document.getElementById("cbSave").addEventListener("click",function(){c.name=val("cb_name")||c.name;var k=val("cb_ctype");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}c.fibers=+val("cb_fibers");save();renderAll();closePanel();toast("Cabo salvo: "+c.name+" · "+cableTypeLabel(c))});
   document.getElementById("cbDel").addEventListener("click",function(){S.cables=S.cables.filter(function(x){return x.id!==id});save();renderAll();closePanel();toast("Cabo excluído.")});
 }
 function unifilarSVG(e,standard){
@@ -959,7 +1050,7 @@ function doSearch(){
   var found=els().filter(function(e){return e.name.toLowerCase().indexOf(q)>=0}).slice(0,10);
   var foundCabs=cabs().filter(function(c){return c.name.toLowerCase().indexOf(q)>=0}).slice(0,4);
   if(!found.length&&!foundCabs.length){searchResults.innerHTML='<button disabled>Nenhum resultado para “'+esc(q)+'”</button>'}
-  else searchResults.innerHTML=found.map(function(e){return '<button data-sr="'+e.id+'">'+typeIcon(e.type)+" <b>"+esc(e.name)+"</b> · "+TYPE_META[e.type].label+"</button>"}).join("")+foundCabs.map(function(c){return '<button data-srcab="'+c.id+'">∿ <b>'+esc(c.name)+"</b> · Cabo "+fmtM(cableLen(c.points))+"</button>"}).join("");
+  else searchResults.innerHTML=found.map(function(e){return '<button data-sr="'+e.id+'">'+typeIcon(e.type)+" <b>"+esc(e.name)+"</b> · "+TYPE_META[e.type].label+"</button>"}).join("")+foundCabs.map(function(c){return '<button data-srcab="'+c.id+'">∿ <b>'+esc(c.name)+"</b> · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points))+"</button>"}).join("");
   searchResults.style.display="block";
   searchResults.querySelectorAll("[data-sr]").forEach(function(b){b.addEventListener("click",function(){var e=els().find(function(x){return x.id===b.dataset.sr});if(e){map.setView([e.lat,e.lng],18);openElement(e.id);searchResults.style.display="none"}})});
   searchResults.querySelectorAll("[data-srcab]").forEach(function(b){b.addEventListener("click",function(){var c=cabs().find(function(x){return x.id===b.dataset.srcab});if(c){map.setView(c.points[0],17);openCable(c.id);searchResults.style.display="none"}})});
