@@ -6494,7 +6494,7 @@ window.ftthCloudDownloadAll=function(){
     cloudReady=true;cloudHold=false;
     CFG.lastSync=new Date().toISOString();cfgSave();
     setStatus("ok","Sincronizado");
-    if(localOnly.length){cloudDirty=true;cloudPush()}
+    if(localOnly.length||cloudDirty){cloudDirty=true;cloudPush()}
     return {added:added,appliedData:true};
   });
 };
@@ -6518,10 +6518,67 @@ function normalizeState(d){
 function applyCloudData(data){
   var d=normalizeState(data);
   d.accounts=mergeAccounts(d.accounts,window.S?window.S.accounts:null);
+  /* Itens criados neste aparelho e ainda não enviados à nuvem (ex.: uma
+     CTO criada nos segundos antes de recarregar, ou com o envio
+     pendente): antes eles eram apagados aqui — o download substituía S e
+     o localStorage pelo arquivo da nuvem, a caixa sumia do mapa e nem
+     atualizando a página ela voltava. Agora os itens locais que não
+     existem na nuvem são mantidos (e marcados para envio logo abaixo).
+     Itens que existem nos dois lados continuam valendo a versão da nuvem.
+     Projeto local só é mesclado quando o aparelho não está "pristine",
+     senão o projeto vazio de um aparelho novo viraria um projeto fantasma. */
+  var _local=window.S,_preserved=false;
+  if(_local){
+    var _pristine=isPristineLocal();
+    ["elements","cables","areas","folders","pendencias"].forEach(function(k){
+      var _ids={};(d[k]||[]).forEach(function(x){_ids[x.id]=1});
+      (_local[k]||[]).forEach(function(x){if(!_ids[x.id]){d[k].push(x);_preserved=true}});
+    });
+    if(!_pristine){
+      var _pIds={};d.projects.forEach(function(p){_pIds[p.id]=1});
+      (_local.projects||[]).forEach(function(p){if(!_pIds[p.id]){d.projects.push(p);_preserved=true}});
+    }
+    if(_local.active&&d.projects.some(function(p){return p.id===_local.active}))d.active=_local.active;
+  }
+  if(_preserved)cloudDirty=true;
   window.S=d;
   _origSave();
+  /* Editor aberto durante o download: a referência antiga (edE/popE)
+     apontava para o objeto substituído — a edição parecia funcionar, o
+     aplicativo dizia "Caixa salva", mas nada era gravado (o save()
+     serializa o S novo, sem o objeto antigo). Religar ao mesmo id no
+     estado novo (ou fechar avisando, se a caixa não existe mais na nuvem)
+     e redesenhar. Painel lateral aberto: os botões de Salvar dele
+     guardam a referência antiga — fechar para não salvar no vazio. */
+  try{
+    if(typeof edE!=="undefined"&&edE){
+      var _ne=S.elements.find(function(x){return x.id===edE.id});
+      if(_ne){
+        edE=_ne;
+        edSnapshot=JSON.stringify({diagram:edE.diagram,splices:edE.splices||[],fusPos:edE.fusPos||{},name:edE.name,status:edE.status,splitter:edE.splitter});
+        if(document.getElementById("boxEditor").classList.contains("open")){edSyncHeader();edRender();}
+      }else{
+        closeBoxEditor(true);
+        toast("A caixa que estava aberta não existe mais nos dados da nuvem — o editor foi fechado.");
+      }
+    }
+    if(typeof popE!=="undefined"&&popE){
+      var _np=S.elements.find(function(x){return x.id===popE.id});
+      if(_np){
+        popE=_np;ensurePop(popE);popSnapshot=JSON.stringify(popE.popData);
+        document.getElementById("popName").value=popE.name;
+        if(document.getElementById("popEditor").classList.contains("open")){popRender();}
+      }else{
+        closePopEditor();
+        toast("O POP que estava aberto não existe mais nos dados da nuvem — o editor foi fechado.");
+      }
+    }
+    var _panel=document.getElementById("panel");
+    if(_panel&&_panel.classList.contains("open"))closePanel();
+  }catch(_e){}
   try{buildLayerPanel();applyLayers();renderAll();applyOrg()}catch(e){}
   if(typeof authAfterCloud==="function"){try{authAfterCloud()}catch(e){}}
+  if(_preserved&&cloudReady&&!cloudHold)cloudPush();
 }
 function isPristineLocal(){return S.elements.length===0&&S.cables.length===0&&S.projects.length<=1}
 function cloudActivate(quiet){
