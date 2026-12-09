@@ -90,6 +90,8 @@ nav.menu button .ic{width:20px;text-align:center;flex:0 0 20px}
 .maptype b{font-size:13.5px;display:block}
 .maptype span{font-size:11.5px;color:var(--muted)}
 .locatebtn{position:absolute;right:12px;bottom:calc(168px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding)));z-index:900;width:48px;height:48px;border-radius:50%;border:0;background:var(--orange);color:#fff;font-size:20px;box-shadow:0 8px 22px rgba(232,93,0,.4)}
+.globebtn{position:absolute;right:12px;bottom:calc(228px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding)));z-index:900;width:48px;height:48px;border-radius:50%;border:0;background:#fff;color:#17202b;font-size:23px;display:grid;place-items:center;box-shadow:0 8px 24px rgba(15,30,50,.25);cursor:pointer}
+.globebtn.sat{background:#17202b}
 .layersbtn{position:absolute;top:12px;right:12px;z-index:950;display:none;background:#fff;border:0;border-radius:12px;box-shadow:0 8px 24px rgba(15,30,50,.2);padding:10px 14px;font-weight:800;font-size:13px;min-height:48px}
 #mapwrap.layers-closed .layersbtn{display:block}
 /* LAYERS PANEL */
@@ -117,9 +119,9 @@ nav.menu button .ic{width:20px;text-align:center;flex:0 0 20px}
 #treeBody .titem button{border:0;background:none;color:var(--orange);font-weight:800;min-height:32px}
 /* MARKERS */
 .mk{display:grid;place-items:center;border-radius:8px;color:#fff;font-weight:900;font-size:9.5px;letter-spacing:.02em;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);width:34px;height:34px;text-align:center;line-height:1}
-.mk.cto{background:#0e9f6e}.mk.ceo{background:#7c3aed}.mk.pop{background:#ff6a00;border-radius:10px}
+.mk.cto{background:#7c3aed;font-size:17px}.mk.ceo{background:#0d9488;font-size:16px}.mk.pop{background:#1f2937;border-radius:10px}
 .mk.poste{background:#64748b;border-radius:50%;font-size:13px}.mk.torre{background:#334155;border-radius:50%;font-size:14px}
-.mk.cliente{background:#2563eb;border-radius:50%;font-size:13px}.mk.reserva{background:#eab308;color:#3f3000;border-radius:50%;font-size:13px}
+.mk.cliente{background:#2563eb;border-radius:50%;font-size:13px}.mk.reserva{background:#2563eb;color:#fff;border-radius:50%;font-size:13px}
 .mk.duto{background:#0ea5e9;border-radius:50%;font-size:13px}.mk.off{filter:grayscale(.7);opacity:.75}
 .lbl{background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800;color:#26303d;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 /* DRAWER / PANELS */
@@ -586,8 +588,10 @@ svg text{font-family:inherit}
   </div>
   <button class="maptype" id="mapTypeBtn"><span class="thumb"></span><span><b id="mapTypeName">Mapa</b><span>Mudar o tipo de mapa</span></span></button>
   <button class="locatebtn" id="locateBtn" aria-label="Minha localização">◎</button>
+  <button class="globebtn" id="globeBtn" aria-label="Alternar entre mapa de ruas e satélite" title="Alternar Satélite / Rua">🌐</button>
   <div id="mapTypeMenu" role="menu" aria-label="Tipo de mapa">
    <button data-basemap="rua">🗺 Mapa</button>
+   <button data-basemap="esri">🗺 Mapa Esri</button>
    <button data-basemap="escuro">🌙 Mapa escuro</button>
    <button data-basemap="satelite">🛰 Satélite</button>
    <button data-basemap="hibrido">🧭 Híbrido</button>
@@ -782,6 +786,18 @@ function cableStyle(c){
   if(k){var t=CABLE_TYPES[k];return {color:t.color,weight:t.weight,dashArray:t.dash||undefined}}
   return {color:c.color||"#2563eb",weight:3.5,dashArray:undefined};
 }
+/* ---------- COR DOS CABOS NO MAPA (estilo Nandex): tronco azul, ramificação verde ----------
+   Só a aparência no mapa: o tipo e as fibras do cabo não mudam (CABLE_TYPES e o
+   seletor de tipo continuam com a cor por fibra; drop mantém a sua). A cor
+   personalizada do cabo (customColor) continua vencendo. */
+var MAP_CABLE_COLORS={backbone:"#2563eb",dist:"#16a34a"};
+function cableMapStyle(c){
+  var st=cableStyle(c);
+  if(c.customColor)return st;
+  var col=MAP_CABLE_COLORS[cableCat(c)];
+  if(col)st.color=col;
+  return st;
+}
 function cableLinksText(c){
   if(!c.links||!c.links.length)return "";
   var names=c.links.map(function(id){var e=S.elements.find(function(x){return x.id===id});return e?e.name:null}).filter(Boolean);
@@ -832,13 +848,13 @@ function cableLabel(c){
   return c.name+" · "+(c.fibers||0)+"F"+(t?(" · "+t):"")+cableDupSuffix(c);
 }
 
-/* ============ MAPA — Esri World Street Map (rua) + Esri World Imagery (satélite); CARTO só como último fallback ============ */
+/* ============ MAPA (estilo Nandex) — OpenStreetMap claro (rua, padrão) + Esri World Imagery (satélite); Esri World Street Map como alternativa/fallback. Sem CARTO (hoje exige chave de API). ============ */
 var CENTER=[-2.2448,-49.4955];
 var map=L.map("map",{zoomControl:false,maxZoom:19}).setView(CENTER,15);
 L.control.zoom({position:"bottomright"}).addTo(map);
 var tileErrors=0,tileFallbackDone=false;
-var streetLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri — Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012"});
-var streetFallback=L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{subdomains:"abcd",maxZoom:20,attribution:"&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors &copy; <a href='https://carto.com/attributions'>CARTO</a>"});
+var streetLayer=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors"});
+var streetFallback=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri — Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012"});
 /* CORREÇÃO ZOOM: o Esri World Imagery NÃO tem tiles z18/z19 em Cametá — devolve um placeholder cinza "Map data not yet available" (2.521 bytes, HTTP 200, sem tileerror). maxNativeZoom:17 faz o Leaflet ampliar o tile z17 em zoom 18/19 em vez de pedir o tile inexistente. O mapa de ruas tem z18/z19 reais, por isso não precisa do limite. */
 var satLayer=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,maxNativeZoom:17,attribution:"Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics"});
 function watchTiles(layer,isStreet){
@@ -855,15 +871,20 @@ function watchTiles(layer,isStreet){
 watchTiles(streetLayer,true);watchTiles(satLayer,false);watchTiles(streetFallback,true);
 streetLayer.addTo(map);
 var baseMode="rua";
+var BASEMAP_NAMES={rua:"Mapa",esri:"Mapa Esri",escuro:"Mapa escuro",satelite:"Satélite",hibrido:"Híbrido"};
 function setBasemap(mode){
   baseMode=mode;tileErrors=0;
   [streetLayer,streetFallback,satLayer].forEach(function(l){if(map.hasLayer(l))map.removeLayer(l)});
-  if(mode==="satelite")satLayer.addTo(map);else (tileFallbackDone?streetFallback:streetLayer).addTo(map);
-  document.getElementById("mapTypeName").textContent=mode==="satelite"?"Satélite":"Mapa";
+  if(mode==="satelite")satLayer.addTo(map);
+  else if(mode==="esri")streetFallback.addTo(map);
+  else (tileFallbackDone?streetFallback:streetLayer).addTo(map);
+  document.getElementById("mapTypeName").textContent=BASEMAP_NAMES[mode]||"Mapa";
   document.getElementById("mapTypeBtn").classList.toggle("sat",mode==="satelite");
+  var gb=document.getElementById("globeBtn");if(gb)gb.classList.toggle("sat",mode==="satelite"||mode==="hibrido");
   renderAll();
 }
 document.getElementById("mapTypeBtn").addEventListener("click",function(){setBasemap(baseMode==="rua"?"satelite":"rua")});
+document.getElementById("globeBtn").addEventListener("click",function(){setBasemap((baseMode==="satelite"||baseMode==="hibrido")?"rua":"satelite")});
 document.getElementById("locateBtn").addEventListener("click",function(){
   if(!navigator.geolocation){toast("Geolocalização não disponível.");return}
   navigator.geolocation.getCurrentPosition(function(p){map.setView([p.coords.latitude,p.coords.longitude],17);L.circleMarker([p.coords.latitude,p.coords.longitude],{radius:8,color:"#ff6a00",fillColor:"#ff6a00",fillOpacity:.6}).addTo(map)},function(){toast("Não foi possível obter sua localização.")},{timeout:8000});
@@ -912,9 +933,9 @@ function renderTree(){
 
 /* ============ ELEMENTOS ============ */
 var TYPE_META={
- cto:{label:"Caixa CTO",cls:"cto",txt:"CTO",group:"caixas"},
- ceo:{label:"CEO",cls:"ceo",txt:"CEO",group:"subt"},
- pop:{label:"POP",cls:"pop",txt:"POP",group:"pops"},
+ cto:{label:"Caixa CTO",cls:"cto",txt:"CTO",glyph:"\u25a3",group:"caixas"},
+ ceo:{label:"CEO",cls:"ceo",txt:"CEO",glyph:"\u25a4",group:"subt"},
+ pop:{label:"POP",cls:"pop",txt:"POP",glyph:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="6.5" rx="1.5"/><rect x="3" y="13.5" width="18" height="6.5" rx="1.5"/><circle cx="7.2" cy="7.2" r="1.1" fill="#fff" stroke="none"/><circle cx="7.2" cy="16.8" r="1.1" fill="#fff" stroke="none"/></svg>',group:"pops"},
  poste:{label:"Poste",cls:"poste",txt:"Ψ",group:"postes"},
  torre:{label:"Torre",cls:"torre",txt:"🗼",group:"torres"},
  duto:{label:"Duto",cls:"duto",txt:"◎",group:"dutos"},
@@ -922,13 +943,14 @@ var TYPE_META={
  reserva:{label:"Reserva Técnica",cls:"reserva",txt:"◉",group:"reservas"}
 };
 function typeIcon(t){var m=TYPE_META[t];return m?m.txt:"•"}
+function markerGlyph(m){return m?(m.glyph||m.txt):"•"} /* glifo do marcador no mapa (estilo Nandex); txt continua usado nos textos e listas */
 var markerById={};
 function renderAll(){
   Object.keys(groups).forEach(function(k){groups[k].clearLayers()});
   markerById={};
   els().forEach(function(e){
     var m=TYPE_META[e.type];if(!m)return;
-    var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'">'+m.txt+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
+    var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'">'+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
     var mk=L.marker([e.lat,e.lng],{icon:icon});
     mk.on("click",function(){if(tool==="select")openElement(e.id);else if(tool==="cabo")addCablePoint(e.lat,e.lng,e.id,e.name)});
     mk.addTo(groups[m.group]);markerById[e.id]=mk;
@@ -938,7 +960,7 @@ function renderAll(){
   });
   cabs().forEach(function(c){
     if(c.points.length<2)return;
-    var st=cableStyle(c);
+    var st=cableMapStyle(c);
     var line=L.polyline(c.points,{color:st.color,weight:st.weight,dashArray:st.dashArray});
     line.on("click",function(){if(tool==="select")openCable(c.id)});
     line.bindTooltip(esc(c.name)+" · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points)),{sticky:true});
@@ -1626,7 +1648,7 @@ function initProjectForm(p){
     miniMarker=null;
     var start=pendingCenter||map.getCenter();
     miniMap=L.map("miniMap").setView(start,pendingCenter?14:12);
-    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles © Esri"}).addTo(miniMap);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap contributors"}).addTo(miniMap);
     if(pendingCenter)miniMarker=L.marker(pendingCenter).addTo(miniMap);
     miniMap.on("click",function(ev){pendingCenter=[ev.latlng.lat,ev.latlng.lng];if(miniMarker)miniMarker.setLatLng(ev.latlng);else miniMarker=L.marker(ev.latlng).addTo(miniMap);setLocStatus("📍 Pin marcado no mapa ("+pendingCenter[0].toFixed(5)+", "+pendingCenter[1].toFixed(5)+").")});
     setTimeout(function(){if(miniMap)miniMap.invalidateSize()},200);
@@ -1759,10 +1781,12 @@ setBasemap=function(mode){
   document.getElementById("map").classList.toggle("darkmap",mode==="escuro");
   if(mode==="satelite")satLayer.addTo(map);
   else if(mode==="hibrido"){satLayer.addTo(map);hybridLabels.addTo(map)}
+  else if(mode==="esri")streetFallback.addTo(map);
   else (tileFallbackDone?streetFallback:streetLayer).addTo(map);
-  var names={rua:"Mapa",escuro:"Mapa escuro",satelite:"Satélite",hibrido:"Híbrido"};
+  var names={rua:"Mapa",esri:"Mapa Esri",escuro:"Mapa escuro",satelite:"Satélite",hibrido:"Híbrido"};
   document.getElementById("mapTypeName").textContent=names[mode]||"Mapa";
   document.getElementById("mapTypeBtn").classList.toggle("sat",mode==="satelite"||mode==="hibrido");
+  var gb=document.getElementById("globeBtn");if(gb)gb.classList.toggle("sat",mode==="satelite"||mode==="hibrido");
   document.querySelectorAll("#mapTypeMenu button").forEach(function(b){b.classList.toggle("sel",b.dataset.basemap===mode)});
   renderAll();
 };
@@ -1841,7 +1865,7 @@ renderAll=function(){
   Object.keys(groups).forEach(function(k){groups[k].clearLayers()});
   baseGroup.clearLayers();markerById={};
   var bp=S.projects.find(function(p){return p.id===proj().baseId});
-  if(bp)S.elements.filter(function(e){return e.projectId===bp.id}).forEach(function(e){var m=TYPE_META[e.type];if(!m||!e.lat)return;var ic=L.divIcon({className:"",html:'<div class="mk" style="background:#9aa7b4">'+m.txt+"</div>",iconSize:[34,34],iconAnchor:[17,17]});L.marker([e.lat,e.lng],{icon:ic,interactive:false}).addTo(baseGroup)});
+  if(bp)S.elements.filter(function(e){return e.projectId===bp.id}).forEach(function(e){var m=TYPE_META[e.type];if(!m||!e.lat)return;var ic=L.divIcon({className:"",html:'<div class="mk" style="background:#9aa7b4">'+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});L.marker([e.lat,e.lng],{icon:ic,interactive:false}).addTo(baseGroup)});
   els().forEach(function(e){
     var m=TYPE_META[e.type];if(!m)return;
     if(e.type==="cto"&&!S.layers.cto)return;
@@ -1852,7 +1876,7 @@ renderAll=function(){
       dl.bindTooltip(esc(e.name)+" · "+fmtM(cableLen(e.points)),{sticky:true});
       dl.addTo(groups.dutos);return;
     }
-    var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'"'+(e.color?' style="background:'+esc(e.color)+'"':"")+">"+m.txt+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
+    var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'"'+(e.color?' style="background:'+esc(e.color)+'"':"")+">"+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
     var mk=L.marker([e.lat,e.lng],{icon:icon});
     mk.on("click",function(){
       if(connectCableId){connectCableTo(connectCableId,e);return}
@@ -1871,7 +1895,7 @@ renderAll=function(){
     if(cat==="backbone"&&!S.layers.cabBB)return;
     if(cat==="dist"&&!S.layers.cabDist)return;
     if(cat==="drop"&&!S.layers.cabDrop)return;
-    var st=cableStyle(c);
+    var st=cableMapStyle(c);
     if(c.customColor)st.color=c.customColor;
     if(c.thickness)st.weight=c.thickness;
     var line=L.polyline(c.points,{color:st.color,weight:st.weight,dashArray:st.dashArray});
@@ -2198,7 +2222,7 @@ function propsModal(e){
    '<div class="f"><label>Nome</label><input id="pp_name" value="'+esc(e.name)+'"></div>'+
    '<div class="frow"><div class="f"><label>Modelo</label><select id="pp_model"><option value="cto" '+(e.type==="cto"?"selected":"")+'>CTO</option><option value="ceo" '+(e.type==="ceo"?"selected":"")+'>CEO</option></select></div>'+
    '<div class="f"><label>Status</label><select id="pp_status">'+[["projeto","Em projeto"],["nao","Não implantado"],["implantado","Implantado"],["certificado","Certificado"]].map(function(s){return '<option value="'+s[0]+'" '+((e.status||"projeto")===s[0]?"selected":"")+">"+s[1]+"</option>"}).join("")+'</select></div></div>'+
-   '<div class="frow"><div class="f"><label>Cor no mapa</label><input id="pp_color" type="color" value="'+(e.color||(e.type==="cto"?"#0e9f6e":"#7c3aed"))+'" style="padding:4px;height:44px"></div>'+
+   '<div class="frow"><div class="f"><label>Cor no mapa</label><input id="pp_color" type="color" value="'+(e.color||(e.type==="cto"?"#7c3aed":"#0d9488"))+'" style="padding:4px;height:44px"></div>'+
    '<div class="f"><label>Pasta (Árvore)</label><select id="pp_folder"><option value="">Não organizados</option>'+folders.map(function(f){return '<option value="'+f.id+'" '+(e.folderId===f.id?"selected":"")+">"+esc(f.name)+"</option>"}).join("")+'</select></div></div>'+
    '<div class="f"><label>Poste vinculado</label><select id="pp_pole"><option value="">— Nenhum —</option>'+postes.map(function(p){return '<option value="'+p.id+'" '+(e.poleId===p.id?"selected":"")+">"+esc(p.name)+"</option>"}).join("")+'</select></div>'+
    '<div class="actions" style="margin-top:0"><button class="btn small" id="pp_near">Vincular ao poste próximo</button></div>'+
@@ -2711,30 +2735,35 @@ function edFusOutUsed(nodeId,out){return edSplices().some(function(s){return s.k
 /* Liga uma origem a um alvo. Origem: fibra de cabo ou saída de splitter.
    Alvo: string com o id do splitter (entrada dele, como antes) ou objeto
    {kind:"in",nodeId} ou {kind:"fiber",cableId,fiber} (fibra de um cabo —
-   o drop que segue para a próxima caixa). Uma fibra só tem UM uso nesta
-   caixa: ou ela entra num splitter, ou recebe a luz de uma saída. */
+   o drop que segue para a próxima caixa). Uma fibra pode receber luz de
+   mais de uma origem (o Roma pediu para desativar o bloqueio "já recebe
+   luz"): a ligação é permitida mesmo que a fibra de destino já receba
+   luz de uma emenda, de uma saída ou de outro ramal. Continuam valendo
+   as demais proteções (mesmo cabo, saída/entrada ocupada, fibra já
+   ligada a um splitter, destino já emendado para frente, origem já usada). */
 function edFusConnect(src,to,quiet){
   if(!edE)return false;
   var tgt=(typeof to==="string")?{kind:"in",nodeId:to}:to;
   if(!tgt)return false;
   if(tgt.kind==="fiber"&&src.kind==="fiber"){
     /* EMENDA fibra → fibra (outro cabo, na mesma caixa): a luz atravessa
-       com a perda da fusão (0,02 dB padrão). Uma fibra só tem UM uso:
-       ou entra num splitter, ou recebe luz, ou é emendada. A fibra de
-       destino pode já alimentar o splitter DESTA caixa (a emenda traz a
-       luz para ele) ou de outra caixa no trajeto (a emenda alimenta o
-       trecho seguinte) — só não pode já estar emendada para frente
-       nesta mesma caixa, nem já receber luz de outra origem. */
+       com a perda da fusão (0,02 dB padrão). A fibra de destino pode já
+       alimentar o splitter DESTA caixa (a emenda traz a luz para ele)
+       ou de outra caixa no trajeto (a emenda alimenta o trecho
+       seguinte) — e pode já receber luz de outra origem (bloqueio
+       "já recebe luz" desativado a pedido do Roma). Só não pode já
+       estar emendada para frente nesta mesma caixa. */
     if(src.cableId===tgt.cableId){if(!quiet)toast("Emenda é entre dois cabos diferentes — escolha uma fibra de outro cabo.");return false}
     var scE=edBoxCables(edE).find(function(c){return c.id===src.cableId});
     var tcE=edBoxCables(edE).find(function(c){return c.id===tgt.cableId});
     if(!scE||!tcE||src.fiber<1||src.fiber>(scE.fibers||0)||tgt.fiber<1||tgt.fiber>(tcE.fibers||0)){if(!quiet)toast("Fibra inválida.");return false}
-    var srcFeed=edFusFiberFeed(src.cableId,src.fiber);
-    if(srcFeed){if(!quiet)toast("Esta fibra já recebe a luz "+srcFeed+" — desconecte-a primeiro.");return false}
+    /* (bloqueio "fibra já recebe luz" desativado: a origem pode já
+       receber luz de outra origem — ver edFusFiberFeed.) */
     var srcUsed=edFusFiberUsedAnywhere(src.cableId,src.fiber);
     if(srcUsed){if(!quiet)toast("Esta fibra já está "+(srcUsed.sp.toKind==="fiber"?("emendada para "+edFusTargetDesc(srcUsed.sp)+" na "+srcUsed.box.name):("ligada a um splitter na "+srcUsed.box.name))+" — desconecte-a primeiro.");return false}
-    var tgtFeed=edFusFiberFeed(tgt.cableId,tgt.fiber);
-    if(tgtFeed){if(!quiet)toast("A fibra de destino já recebe a luz "+tgtFeed+" — desconecte-a primeiro.");return false}
+    /* (bloqueio "fibra de destino já recebe luz" desativado: o destino
+       pode já receber luz de uma emenda, de uma saída ou de outro
+       ramal — a pedido do Roma.) */
     var tgtEmenda=edSplices().find(function(s){return s.kind==="fiber"&&s.toKind==="fiber"&&s.cableId===tgt.cableId&&s.fiber===tgt.fiber});
     if(tgtEmenda){if(!quiet)toast("A fibra de destino já está emendada para "+edFusTargetDesc(tgtEmenda)+" nesta caixa — desconecte-a primeiro.");return false}
     edFusPushUndo();
@@ -2749,7 +2778,7 @@ function edFusConnect(src,to,quiet){
     if(src.kind!=="out"){if(!quiet)toast("Para ligar numa fibra, selecione a saída de um splitter — a fibra recebe a luz da saída.");return false}
     if(edFusOutUsed(src.nodeId,src.out)){if(!quiet)toast("Esta saída já está ligada.");return false}
     if(edFusFiberUsed(tgt.cableId,tgt.fiber)){if(!quiet)toast("Esta fibra já está ligada a um splitter.");return false}
-    if(edFusFiberTargetUsed(tgt.cableId,tgt.fiber)){if(!quiet)toast("Esta fibra já recebe a luz de outra saída.");return false}
+    /* (bloqueio "fibra já recebe a luz de outra saída" desativado.) */
     var tc=edBoxCables(edE).find(function(c){return c.id===tgt.cableId});
     if(!tc||tgt.fiber<1||tgt.fiber>(tc.fibers||0)){if(!quiet)toast("Fibra inválida.");return false}
     edFusPushUndo();
@@ -2767,7 +2796,8 @@ function edFusConnect(src,to,quiet){
     return false;
   }
   if(src.kind==="fiber"&&edFusFiberUsed(src.cableId,src.fiber)){if(!quiet)toast("Esta fibra já está ligada a um splitter.");return false}
-  if(src.kind==="fiber"&&edFusFiberTargetUsed(src.cableId,src.fiber)){if(!quiet)toast("Esta fibra já recebe a luz de uma saída — desconecte-a primeiro.");return false}
+  /* (bloqueio "fibra já recebe a luz de uma saída" desativado: a fibra
+     pode ligar na entrada do splitter mesmo já recebendo luz.) */
   if(src.kind==="out"&&edFusOutUsed(src.nodeId,src.out)){if(!quiet)toast("Esta saída já está ligada a outro splitter.");return false}
   edFusPushUndo();
   var sp2={id:uid(),kind:src.kind,cableId:src.cableId||"",fiber:src.fiber||0,fromId:src.nodeId||"",fromOut:src.out||0,toId:toId,type:(edFusTool&&edFusTool.type)||"padrao"};
@@ -6018,7 +6048,7 @@ function viewAjuda(){
     ["Como levar os dados para outro aparelho","Em Configurações, use Exportar backup (JSON) e importe o arquivo no outro aparelho. Para o GitHub/APK, use “Baixar este HTML”."]].map(function(t){return "<details style='border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px'><summary style='font-weight:800;cursor:pointer;min-height:32px'>"+t[0]+"</summary><p class='note' style='margin-top:6px'>"+t[1]+"</p></details>"}).join("")+
    '<h3 style="font-size:15px;margin:16px 0 8px">Perguntas frequentes</h3>'+
    [["Os dados ficam salvos onde?","Neste aparelho, no navegador (localStorage). Exporte o backup JSON para não perder nada ao trocar de aparelho."],
-    ["O mapa não carrega no meu PC, e agora?","O sistema usa Esri World Street Map (ruas) e Esri World Imagery (satélite), gratuitos e sem chave. Se um provedor falhar, ele troca sozinho para o alternativo."],
+    ["O mapa não carrega no meu PC, e agora?","O sistema usa OpenStreetMap (ruas) e Esri World Imagery (satélite), gratuitos e sem chave. Se um provedor falhar, ele troca sozinho para o alternativo (Esri World Street Map)."],
     ["Consigo usar no celular?","Sim — a tela se adapta ao celular e todos os botões têm tamanho de toque."]].map(function(t){return "<details style='border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px'><summary style='font-weight:800;cursor:pointer;min-height:32px'>"+t[0]+"</summary><p class='note' style='margin-top:6px'>"+t[1]+"</p></details>"}).join("")+
    '<h3 style="font-size:15px;margin:16px 0 8px">Contato e suporte</h3>'+
    '<p class="note">Roma Telecom · WhatsApp (91) 98450-2879 · Instagram @romatelecomoficial</p>'+
