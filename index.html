@@ -1212,7 +1212,7 @@ function powerPathForClient(name){
   els().filter(function(e){return e.type==="cto"}).forEach(function(c){
     (c.ports||[]).forEach(function(p){if(p.clientId===cl.id&&!cto){cto=c;portN=p.n}});
     (c.splices||[]).forEach(function(sp){
-      if(sp.toKind==="fiber"){
+      if(sp.kind==="out"&&sp.toKind==="fiber"){
         var cb=cabs().find(function(x){return x.id===sp.toCableId});
         if(cb&&(cb.links||[]).indexOf(cl.id)>=0){cto=c;outN=sp.fromOut;cab=cb}
       }
@@ -2287,6 +2287,15 @@ function edRenderSoft(){
    lista de fusões da caixa e o VFL atravessa o cabo até a próxima caixa —
    o cálculo do VFL usa as fusões de TODAS as caixas do projeto, porque a
    fibra do cabo é o mesmo ponto físico nas duas pontas.
+   EMENDA cabo → cabo: uma fibra também liga na fibra de OUTRO cabo (na
+   mesma caixa): arraste a fibra até a fibra do outro cabo, ou clique numa
+   fibra e depois na outra. A luz atravessa a emenda com 0,02 dB e segue
+   para as caixas do outro cabo. SANGRIA: quando a fibra é fusionada na
+   entrada de um splitter no meio do trajeto, ela TERMINA ali — a luz não
+   continua para a próxima caixa, que mostra a fibra como "Sem sinal"
+   (fibra consumida na caixa anterior); só as fibras não usadas naquela
+   caixa seguem com luz. A saída de um splitter que alimenta outro cabo
+   não é consumo: é o caminho normal da luz, que continua.
    O mesmo vale para o drop do CLIENTE (CTO → cliente, 1 fibra): a saída
    liga na fibra dele, a porta do splitter fica vinculada ao cliente e o
    VFL atravessa o drop até a ONU, mostrando o dBm no cliente. */
@@ -2343,7 +2352,7 @@ function edUnlinkClientPort(cableId,outN){
   var c=cabs().find(function(x){return x.id===cableId});
   var cl=edCableClient(c);
   if(!cl)return;
-  if(edSplices().some(function(sp){return sp.toKind==="fiber"&&sp.toCableId===cableId}))return;
+  if(edSplices().some(function(sp){return sp.kind==="out"&&sp.toKind==="fiber"&&sp.toCableId===cableId}))return;
   var p=edE.ports[outN-1];
   if(p&&p.clientId===cl.id)p.clientId="";
 }
@@ -2621,6 +2630,21 @@ function edFusSrcPos(src){
 }
 function edFusInputFree(nodeId){return !edSplices().some(function(s){return s.toId===nodeId})}
 function edFusFiberUsed(cableId,fiber){return edSplices().some(function(s){return s.kind==="fiber"&&s.cableId===cableId&&s.fiber===fiber})}
+/* O que alimenta esta fibra em QUALQUER caixa do projeto (a emenda é
+   entre dois cabos, então a validação não pode olhar só a caixa atual):
+   null, ou "de uma saída na <caixa>" / "de uma emenda na <caixa>". */
+function edFusFiberFeed(cableId,fiber){
+  var hit=null;
+  edAllSplices().forEach(function(x){var s=x.sp;if(s.toKind==="fiber"&&s.toCableId===cableId&&s.toFiber===fiber&&!hit)hit={sp:s,box:x.box}});
+  if(!hit)return null;
+  return (hit.sp.kind==="out"?"de uma saída":"de uma emenda")+" na "+hit.box.name;
+}
+/* Uso desta fibra como origem em QUALQUER caixa: null, ou {sp,box}. */
+function edFusFiberUsedAnywhere(cableId,fiber){
+  var hit=null;
+  edAllSplices().forEach(function(x){var s=x.sp;if(s.kind==="fiber"&&s.cableId===cableId&&s.fiber===fiber&&!hit)hit={sp:s,box:x.box}});
+  return hit;
+}
 function edFusOutUsed(nodeId,out){return edSplices().some(function(s){return s.kind==="out"&&s.fromId===nodeId&&s.fromOut===out})}
 /* Liga uma origem a um alvo. Origem: fibra de cabo ou saída de splitter.
    Alvo: string com o id do splitter (entrada dele, como antes) ou objeto
@@ -2631,6 +2655,34 @@ function edFusConnect(src,to,quiet){
   if(!edE)return false;
   var tgt=(typeof to==="string")?{kind:"in",nodeId:to}:to;
   if(!tgt)return false;
+  if(tgt.kind==="fiber"&&src.kind==="fiber"){
+    /* EMENDA fibra → fibra (outro cabo, na mesma caixa): a luz atravessa
+       com a perda da fusão (0,02 dB padrão). Uma fibra só tem UM uso:
+       ou entra num splitter, ou recebe luz, ou é emendada. A fibra de
+       destino pode já alimentar o splitter DESTA caixa (a emenda traz a
+       luz para ele) ou de outra caixa no trajeto (a emenda alimenta o
+       trecho seguinte) — só não pode já estar emendada para frente
+       nesta mesma caixa, nem já receber luz de outra origem. */
+    if(src.cableId===tgt.cableId){if(!quiet)toast("Emenda é entre dois cabos diferentes — escolha uma fibra de outro cabo.");return false}
+    var scE=edBoxCables(edE).find(function(c){return c.id===src.cableId});
+    var tcE=edBoxCables(edE).find(function(c){return c.id===tgt.cableId});
+    if(!scE||!tcE||src.fiber<1||src.fiber>(scE.fibers||0)||tgt.fiber<1||tgt.fiber>(tcE.fibers||0)){if(!quiet)toast("Fibra inválida.");return false}
+    var srcFeed=edFusFiberFeed(src.cableId,src.fiber);
+    if(srcFeed){if(!quiet)toast("Esta fibra já recebe a luz "+srcFeed+" — desconecte-a primeiro.");return false}
+    var srcUsed=edFusFiberUsedAnywhere(src.cableId,src.fiber);
+    if(srcUsed){if(!quiet)toast("Esta fibra já está "+(srcUsed.sp.toKind==="fiber"?("emendada para "+edFusTargetDesc(srcUsed.sp)+" na "+srcUsed.box.name):("ligada a um splitter na "+srcUsed.box.name))+" — desconecte-a primeiro.");return false}
+    var tgtFeed=edFusFiberFeed(tgt.cableId,tgt.fiber);
+    if(tgtFeed){if(!quiet)toast("A fibra de destino já recebe a luz "+tgtFeed+" — desconecte-a primeiro.");return false}
+    var tgtEmenda=edSplices().find(function(s){return s.kind==="fiber"&&s.toKind==="fiber"&&s.cableId===tgt.cableId&&s.fiber===tgt.fiber});
+    if(tgtEmenda){if(!quiet)toast("A fibra de destino já está emendada para "+edFusTargetDesc(tgtEmenda)+" nesta caixa — desconecte-a primeiro.");return false}
+    edFusPushUndo();
+    var spE={id:uid(),kind:"fiber",cableId:src.cableId,fiber:src.fiber,fromId:"",fromOut:0,toKind:"fiber",toCableId:tgt.cableId,toFiber:tgt.fiber,toId:"",type:(edFusTool&&edFusTool.type)||"padrao"};
+    edSplices().push(spE);
+    edFusSyncList();
+    edRender();
+    if(!quiet)toast("Emenda criada: "+edFusSpliceDesc(spE)+" → "+edFusTargetDesc(spE)+".");
+    return true;
+  }
   if(tgt.kind==="fiber"){
     if(src.kind!=="out"){if(!quiet)toast("Para ligar numa fibra, selecione a saída de um splitter — a fibra recebe a luz da saída.");return false}
     if(edFusOutUsed(src.nodeId,src.out)){if(!quiet)toast("Esta saída já está ligada.");return false}
@@ -2669,7 +2721,7 @@ function edFusDisconnect(id){
   edFusPushUndo();
   var sp=edSplices()[i];
   edSplices().splice(i,1);
-  if(sp.toKind==="fiber")edUnlinkClientPort(sp.toCableId,sp.fromOut);
+  if(sp.kind==="out"&&sp.toKind==="fiber")edUnlinkClientPort(sp.toCableId,sp.fromOut);
   edFusSelSet={};
   edFusSyncList();
   edRender();
@@ -2680,6 +2732,7 @@ function edFusSyncList(){
   edE.fusions=edSplices().map(function(s){
     if(s.kind==="fiber"){
       var c=edBoxCables(edE).find(function(x){return x.id===s.cableId});
+      if(s.toKind==="fiber")return {fiber:s.fiber+" · "+ABNT[(s.fiber-1)%12],loss:edFusTypeLoss(s.type),from:c?cableLabel(c):"Cabo",to:edFusTargetDesc(s)};
       return {fiber:s.fiber+" · "+ABNT[(s.fiber-1)%12],loss:edFusTypeLoss(s.type),from:c?cableLabel(c):"Cabo",to:edFusTargetDesc(s)+" (entrada)"};
     }
     if(s.toKind==="fiber")return {fiber:"Saída "+s.fromOut,loss:edFusTypeLoss(s.type),from:edFusSpliceDesc(s),to:edFusTargetDesc(s)};
@@ -2755,7 +2808,305 @@ function lightSplitterOuts(n,box){
   var m=parseInt(r.split(":")[1]||"16",10);
   return isNaN(m)?16:m;
 }
-function buildLightGraph(){
+/* ---------- FIBRA NO MEIO DO CABO (sangria + emenda) ----------
+   Um cabo de 12 FO passa por várias caixas no trajeto (POP → CEO →
+   CTO → CEO). No grafo antigo a fibra era UM ponto só: a luz seguia
+   adiante mesmo quando a fibra tinha sido fusionada num splitter no
+   meio do caminho. Na prática a fibra é CORTADA na caixa onde ela
+   entra no splitter — ela TERMINA ali e não continua para a próxima
+   caixa. O mapa abaixo calcula isso por fibra, a partir das fusões:
+   - entries: pontos onde a luz ENTRA na fibra (DIO/OLT, saída de
+     splitter, emenda de outro cabo, origem do VFL);
+   - consumers: caixas que fusionam a fibra na entrada de um splitter.
+   As caixas são ordenadas ao longo do cabo (projeção na polilinha;
+   ordem dos links quando não há geometria; o lado do POP é o início).
+   Uma posição recebe luz de uma entrada quando nenhum consumidor está
+   estritamente entre a entrada e ela: o primeiro consumidor a partir
+   da entrada consome a fibra. A saída de um splitter que alimenta
+   outro cabo NÃO é consumo — é uma entrada (a luz continua). A emenda
+   fibra→fibra só vira entrada no cabo de destino quando a fibra de
+   origem tem luz na caixa da emenda (resolvido até o ponto fixo, para
+   emenda em cadeia). Nada disso é salvo no dado: é recalculado do
+   zero a cada leitura, a partir das fusões — o dados.json não cresce. */
+var lightFiberMaps={};
+function lightCablePositions(c){
+  var links=(c.links||[]).slice();
+  var pos={};
+  var pts=c.points||[];
+  var geoOK=pts.length>=2;
+  if(geoOK){
+    for(var i=0;i<links.length;i++){
+      var el0=S.elements.find(function(x){return x.id===links[i]});
+      if(!el0||el0.lat==null||el0.lng==null){geoOK=false;break}
+    }
+  }
+  if(!geoOK){links.forEach(function(id,i){pos[id]=i});return {pos:pos,total:Math.max(1,links.length-1),flipped:false}}
+  var L=cableLen(pts);
+  function distAlong(ll){
+    var n=nearestOnCable(c,{lat:ll[0],lng:ll[1]});
+    if(!n)return null;
+    var d=0;
+    for(var i=1;i<=n.seg;i++)d+=haversine(pts[i-1],pts[i]);
+    d+=n.t*haversine(pts[n.seg],pts[n.seg+1]);
+    return d;
+  }
+  links.forEach(function(id){
+    var el=S.elements.find(function(x){return x.id===id});
+    var d=distAlong([el.lat,el.lng]);
+    pos[id]=(d==null)?1e9:d;
+  });
+  /* O início é o lado do POP: POP ligado ao cabo ou POP que alimenta
+     uma fibra dele (DIO/OLT) — sem ele, vale points[0]. */
+  var flip=false;
+  var popIds=[];
+  links.forEach(function(id){var e=S.elements.find(function(x){return x.id===id});if(e&&e.type==="pop"&&popIds.indexOf(id)<0)popIds.push(id)});
+  els().filter(function(e){return e.type==="pop"}).forEach(function(pe){
+    if(popIds.indexOf(pe.id)>=0)return;
+    var feeds=false;
+    popLightOrigins(pe).forEach(function(o){if(o.entry.cable&&o.entry.cable.id===c.id)feeds=true});
+    if(feeds)popIds.push(pe.id);
+  });
+  popIds.forEach(function(pid){
+    var el=S.elements.find(function(x){return x.id===pid});
+    if(!el)return;
+    var d=pos[pid];
+    if(d==null||d>=1e9)d=distAlong([el.lat,el.lng]);
+    if(d!=null&&d>L-d)flip=true;
+  });
+  if(flip){links.forEach(function(id){if(pos[id]<1e9)pos[id]=L-pos[id]})}
+  return {pos:pos,total:L,flipped:flip};
+}
+function lightFiberMap(extraEntries,mode){
+  var map={};
+  function ensure(cableId,fiber){
+    var k="f:"+cableId+":"+fiber;
+    if(!map[k]){
+      var cb=cabs().find(function(x){return x.id===cableId});
+      map[k]={cable:cb||null,entries:[],consumers:[],pos:null};
+    }
+    return map[k];
+  }
+  edAllSplices().forEach(function(x){
+    var sp=x.sp;
+    if(sp.kind==="fiber"&&!sp.toKind){
+      ensure(sp.cableId,sp.fiber).consumers.push({boxId:x.box.id,box:x.box,nodeId:sp.toId});
+    }
+    if(mode!=="vfl"&&sp.kind==="out"&&sp.toKind==="fiber"){
+      ensure(sp.toCableId,sp.toFiber).entries.push({boxId:x.box.id,box:x.box,kind:"out",dir:"down",fromId:sp.fromId,fromOut:sp.fromOut});
+    }
+  });
+  if(mode!=="vfl"){
+    els().filter(function(e){return e.type==="pop"}).forEach(function(popEl){
+      popLightOrigins(popEl).forEach(function(o){
+        var p=o.entry.key.split(":");
+        if(p[0]!=="f")return;
+        ensure(p[1],+p[2]).entries.push({boxId:popEl.id,box:popEl,kind:"pop",dir:"down"});
+      });
+    });
+  }
+  (extraEntries||[]).forEach(function(en){
+    ensure(en.cableId,en.fiber).entries.push({boxId:en.boxId,box:S.elements.find(function(e){return e.id===en.boxId})||null,kind:"vfl",dir:"both"});
+  });
+  /* Sementes do VFL: a origem injeta luz ali. Entrada de splitter acesa
+     (origem nela, ou alimentada pela fibra de origem) e saída acesa
+     (origem nela). O ponto fixo abaixo propaga a luz entre entradas,
+     saídas e fibras — nos dois sentidos, porque as entradas aqui só
+     decidem se a aresta existe; a direção ("cima"/"baixo"/"ambos") é
+     aplicada depois, na propagação. Regras:
+     - entrada acesa -> todas as saídas do splitter acesas, e vice-versa
+       (a luz volta pela saída: VFL "cima" a partir de uma saída ou de
+       uma fibra do drop sobe pelo splitter até a fibra de entrada);
+     - fibra acesa alimenta a entrada do splitter;
+     - saída acesa alimenta a fibra (entrada "down" nela);
+     - entrada acesa -> entrada "both" na fibra que a alimenta (a luz
+       volta pelo splitter e sobe pela fibra de entrada, dentro do
+       trecho dela — sem atravessar o corte da caixa anterior);
+     - fibra acesa no alvo de uma saída -> a saída está acesa (a luz
+       chega nela por trás, vindo do drop);
+     - emenda com a fonte acesa na caixa -> entrada no cabo de destino. */
+  var seedIn={},seedOut={};
+  if(mode==="vfl"&&edVFL&&edVFL.src){
+    var vsrc=edVFL.src;
+    if(vsrc.kind==="in"){
+      seedIn[vsrc.nodeId]=true;
+    }else if(vsrc.kind==="out"){
+      seedOut[vsrc.nodeId+":"+vsrc.out]=true;
+      seedIn[vsrc.nodeId]=true;
+    }else if(vsrc.kind==="fiber"&&edE){
+      /* Só a entrada alimentada por esta fibra NESTA caixa (a caixa do
+         editor, onde está a origem): a mesma fibra pode alimentar um
+         splitter noutra caixa a montante do corte, e a luz do VFL não
+         volta para lá. */
+      edAllSplices().forEach(function(x){var sp=x.sp;if(sp.kind==="fiber"&&!sp.toKind&&sp.cableId===vsrc.cableId&&sp.fiber===vsrc.fiber&&x.box.id===edE.id)seedIn[sp.toId]=true});
+    }
+  }
+  var litIn={},litOut={};
+  if(mode==="vfl"){
+    Object.keys(seedIn).forEach(function(k){litIn[k]=true});
+    Object.keys(seedOut).forEach(function(k){litOut[k]=true});
+  }
+  function addEntry(m,kind,boxId,dir,extra){
+    var e={boxId:boxId,box:S.elements.find(function(el){return el.id===boxId})||null,kind:kind,dir:dir};
+    if(extra)Object.keys(extra).forEach(function(k){e[k]=extra[k]});
+    if(m.entries.some(function(e2){return e2.kind===kind&&e2.boxId===boxId&&e2.fromId===e.fromId&&e2.fromOut===e.fromOut}))return false;
+    m.entries.push(e);
+    return true;
+  }
+  var guard=0,changed=true;
+  while(changed&&guard++<40){
+    changed=false;
+    edAllSplices().forEach(function(x){
+      var sp=x.sp;
+      if(!(sp.kind==="fiber"&&sp.toKind==="fiber"))return;
+      var mt=ensure(sp.toCableId,sp.toFiber);
+      if(mt.entries.some(function(e2){return e2.kind==="emenda"&&e2.boxId===x.box.id}))return;
+      if(lightFiberLitAt(map,sp.cableId,sp.fiber,x.box.id).lit){
+        mt.entries.push({boxId:x.box.id,box:x.box,kind:"emenda",dir:"down"});
+        changed=true;
+      }
+    });
+    if(mode!=="vfl")continue;
+    Object.keys(litIn).forEach(function(id){
+      var f=lightFindSplitter(id);
+      if(!f)return;
+      var outs=lightSplitterOuts(f.node,f.box);
+      for(var k=1;k<=outs;k++){
+        var key=id+":"+k;
+        if(!litOut[key]){litOut[key]=true;changed=true}
+      }
+    });
+    Object.keys(litOut).forEach(function(key){
+      var id=key.split(":")[0];
+      if(!litIn[id]){litIn[id]=true;changed=true}
+    });
+    edAllSplices().forEach(function(x){
+      var sp=x.sp;
+      if(sp.kind!=="fiber"||sp.toKind)return;
+      if(lightFiberLitAt(map,sp.cableId,sp.fiber,x.box.id).lit&&!litIn[sp.toId]){litIn[sp.toId]=true;changed=true}
+      if(litIn[sp.toId]){
+        var mf=ensure(sp.cableId,sp.fiber);
+        if(addEntry(mf,"vfl-up",x.box.id,"both"))changed=true;
+      }
+    });
+    edAllSplices().forEach(function(x){
+      var sp=x.sp;
+      if(sp.kind!=="out")return;
+      if(sp.toKind==="fiber"){
+        var m2=ensure(sp.toCableId,sp.toFiber);
+        if(litOut[sp.fromId+":"+sp.fromOut]){
+          if(addEntry(m2,"out",x.box.id,"down",{fromId:sp.fromId,fromOut:sp.fromOut}))changed=true;
+        }
+        if(lightFiberLitAt(map,sp.toCableId,sp.toFiber,x.box.id).lit&&!litOut[sp.fromId+":"+sp.fromOut]){litOut[sp.fromId+":"+sp.fromOut]=true;changed=true}
+      }else if(!sp.toKind){
+        if(litOut[sp.fromId+":"+sp.fromOut]&&!litIn[sp.toId]){litIn[sp.toId]=true;changed=true}
+        if(litIn[sp.toId]&&!litOut[sp.fromId+":"+sp.fromOut]){litOut[sp.fromId+":"+sp.fromOut]=true;changed=true}
+      }
+    });
+  }
+  return map;
+}
+/* A fibra chega com luz nesta caixa? blockedBy = a caixa onde a luz
+   parou (a fibra foi consumida lá), ou null. ignoreFn pula entradas
+   (usado para saber se o outro lado de uma emenda já tem luz sem ela). */
+function lightFindSplitter(id){
+  var found=null;
+  edAllBoxes().forEach(function(b){
+    (b.diagram&&b.diagram.nodes||[]).forEach(function(n){if(n.id===id)found={node:n,box:b}});
+  });
+  return found;
+}
+function lightFiberLitAt(fmap,cableId,fiber,boxId,ignoreFn){
+  var m=fmap?fmap["f:"+cableId+":"+fiber]:null;
+  if(!m)return {lit:false,blockedBy:null};
+  if(!m.pos&&m.cable)m.pos=lightCablePositions(m.cable);
+  function p(id){
+    if(!m.pos)return 0;
+    var v=m.pos.pos[id];
+    if(v!=null)return v;
+    /* Entrada do POP num cabo a que o POP não está ligado (o DIO alimenta
+       o drop direto): a luz entra na ponta mais próxima do POP. */
+    var el=S.elements.find(function(x){return x.id===id});
+    if(el&&el.type==="pop"&&m.cable&&m.cable.points&&m.cable.points.length>=2){
+      var d0=haversine([el.lat,el.lng],m.cable.points[0]);
+      var d1=haversine([el.lat,el.lng],m.cable.points[m.cable.points.length-1]);
+      var unfl=(d0<=d1)?0:m.pos.total;
+      return m.pos.flipped?m.pos.total-unfl:unfl;
+    }
+    return 1e9;
+  }
+  var tp=p(boxId);
+  var entries=(m.entries||[]).filter(function(e2){return !(ignoreFn&&ignoreFn(e2))});
+  if(!entries.length)return {lit:false,blockedBy:null};
+  var cons=(m.consumers||[]).map(function(c2){return {pos:p(c2.boxId),box:c2.box}});
+  function nextAfter(pos){var n=Infinity;cons.forEach(function(c2){if(c2.pos>pos&&c2.pos<n)n=c2.pos});return n}
+  function nextAtOrAfter(pos){var n=Infinity;cons.forEach(function(c2){if(c2.pos>=pos&&c2.pos<n)n=c2.pos});return n}
+  function prevBefore(pos){var n=-Infinity;cons.forEach(function(c2){if(c2.pos<pos&&c2.pos>n)n=c2.pos});return n}
+  /* A fibra é cortada em cada consumidor: o trecho entre dois cortes é
+     um segmento. Entrada "down" (POP, saída, emenda) lança a luz para
+     frente: acende do ponto dela até o próximo consumidor. Entrada
+     "both" (origem do VFL) é o laser de teste dentro do trecho: acende
+     o trecho inteiro onde ela foi injetada, nos dois sentidos — mas não
+     atravessa o corte: a luz não volta para o splitter da caixa anterior
+     (a fibra dele está no trecho de cima, cortado). */
+  for(var i=0;i<entries.length;i++){
+    var e2=entries[i],ep=p(e2.boxId);
+    if(e2.dir==="both"){
+      /* O laser de teste acende o trecho onde foi injetado. Se ele foi
+         injetado na caixa de um consumidor (a luz voltou pelo splitter),
+         o trecho termina NESTE consumidor — o corte: a luz não passa
+         dele para a próxima caixa. */
+      if(tp>prevBefore(ep)&&tp<=nextAtOrAfter(ep))return {lit:true,blockedBy:null};
+    }else{
+      if(ep<=tp&&tp<=nextAfter(ep))return {lit:true,blockedBy:null};
+    }
+  }
+  /* Escura: a luz parou no primeiro consumidor depois da entrada mais
+     próxima a montante; sem entrada a montante, não foi consumida — só
+     nunca foi alimentada por aquele lado. */
+  var up=null;
+  entries.forEach(function(e2){var ep=p(e2.boxId);if(ep<=tp&&(up==null||ep>up))up=ep});
+  var blocker=null;
+  if(up!=null){
+    var after=cons.filter(function(c2){return c2.pos>up}).sort(function(a,b){return a.pos-b.pos});
+    if(after.length)blocker=after[0].box||null;
+  }
+  return {lit:false,blockedBy:blocker};
+}
+/* Estado da fibra N do cabo NESTA caixa: com luz (power do grafo
+   global), sem luz porque foi consumida numa caixa anterior
+   (blockedBy), ou sem luz porque nunca foi alimentada. */
+function lightFiberBoxStatus(cableId,fiber,boxId){
+  var res=popLightCompute();
+  var g=res.global["f:"+cableId+":"+fiber];
+  if(!g)return {lit:false,power:null,blockedBy:null};
+  var st=lightFiberLitAt(lightFiberMaps.pop,cableId,fiber,boxId);
+  if(st.lit)return {lit:true,power:g.power,blockedBy:null};
+  return {lit:false,power:null,blockedBy:st.blockedBy||null};
+}
+/* Fibras desta caixa que têm luz no grafo mas não chegam aqui porque
+   foram consumidas numa caixa anterior: [{cable,fiber,blockedBy}]. */
+function lightBlockedFibers(boxId,res){
+  var r=res||popLightCompute();
+  var out=[];
+  var box=S.elements.find(function(e){return e.id===boxId});
+  if(!box)return out;
+  edBoxCables(box).forEach(function(c){
+    for(var f=1;f<=(c.fibers||0);f++){
+      if(!r.global["f:"+c.id+":"+f])continue;
+      var st=lightFiberLitAt(lightFiberMaps.pop,c.id,f,boxId);
+      if(!st.lit&&st.blockedBy)out.push({cable:c,fiber:f,blockedBy:st.blockedBy});
+    }
+  });
+  return out;
+}
+function lightBlockedFibersText(boxId,res){
+  var bl=lightBlockedFibers(boxId,res);
+  if(!bl.length)return "";
+  return " · "+bl.map(function(b){return "fibra "+b.fiber+" ("+ABNT[(b.fiber-1)%12].toLowerCase()+") consumida na "+b.blockedBy.name}).join("; ");
+}
+function buildLightGraph(extraEntries,tag){
+  var fmap=lightFiberMap(extraEntries||[],tag||"pop");
+  lightFiberMaps[tag||"pop"]=fmap;
   var adj={};
   function addEdge(a,b,loss,meta,downAB,fus,split){
     (adj[a]=adj[a]||[]).push({to:b,loss:loss,fus:fus||0,split:split||0,down:downAB,meta:meta});
@@ -2770,7 +3121,28 @@ function buildLightGraph(){
   edAllSplices().forEach(function(x){
     var sp=x.sp;
     var fl=edFusTypeLossNum(sp.type);
-    if(sp.kind==="fiber")addEdge("f:"+sp.cableId+":"+sp.fiber,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
+    if(sp.kind==="fiber"&&sp.toKind==="fiber"){
+      /* Emenda fibra→fibra (outro cabo, na mesma caixa): a luz atravessa
+         com a perda da fusão. O sentido é o lado que já tem luz na caixa
+         sem a própria emenda (não depende de como o usuário arrastou);
+         sem lado com luz, a emenda não carrega luz nenhuma — sem aresta,
+         senão o VFL injetado num trecho morto atravessaria para trás. */
+      var srcLit=lightFiberLitAt(fmap,sp.cableId,sp.fiber,x.box.id).lit;
+      var tgtLit=lightFiberLitAt(fmap,sp.toCableId,sp.toFiber,x.box.id,function(en){return en.kind==="emenda"&&en.boxId===x.box.id}).lit;
+      if(srcLit&&!tgtLit)addEdge("f:"+sp.cableId+":"+sp.fiber,"f:"+sp.toCableId+":"+sp.toFiber,fl,{kind:"splice",sp:sp},true,fl,0);
+      else if(tgtLit&&!srcLit)addEdge("f:"+sp.toCableId+":"+sp.toFiber,"f:"+sp.cableId+":"+sp.fiber,fl,{kind:"splice",sp:sp},true,fl,0);
+      else if(srcLit&&tgtLit){addEdge("f:"+sp.cableId+":"+sp.fiber,"f:"+sp.toCableId+":"+sp.toFiber,fl,{kind:"splice",sp:sp},true,fl,0);addEdge("f:"+sp.toCableId+":"+sp.toFiber,"f:"+sp.cableId+":"+sp.fiber,fl,{kind:"splice",sp:sp},true,fl,0)}
+      /* Nenhum dos dois lados tem luz nesta caixa (para esta fonte): a
+         emenda não carrega luz nenhuma — sem aresta. Sem isso, o VFL
+         injetado num trecho morto atravessaria a emenda para trás. */
+    }
+    else if(sp.kind==="fiber"){
+      /* Fibra → entrada do splitter: só entra no grafo se a fibra chega
+         com luz nesta caixa. Fibra consumida numa caixa anterior (sangria
+         no meio do cabo) não continua: a próxima caixa fica sem sinal. */
+      if(lightFiberLitAt(fmap,sp.cableId,sp.fiber,x.box.id).lit)
+        addEdge("f:"+sp.cableId+":"+sp.fiber,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
+    }
     else if(sp.toKind==="fiber")addEdge("o:"+sp.fromId+":"+sp.fromOut,"f:"+sp.toCableId+":"+sp.toFiber,fl,{kind:"splice",sp:sp},true,fl,0);
     else addEdge("o:"+sp.fromId+":"+sp.fromOut,"i:"+sp.toId,fl,{kind:"splice",sp:sp},true,fl,0);
   });
@@ -2781,7 +3153,12 @@ function buildLightGraph(){
   cabs().forEach(function(cb){
     var cl=edCableClient(cb);
     if(!cl)return;
-    for(var cf=1;cf<=(cb.fibers||0);cf++)addEdge("f:"+cb.id+":"+cf,"c:"+cl.id,0,{kind:"client",client:cl},true,0,0);
+    for(var cf=1;cf<=(cb.fibers||0);cf++){
+      /* O drop termina na ONU só se a fibra chega com luz até o cliente
+         (fibra consumida numa caixa no meio do drop não alimenta a ONU). */
+      if(lightFiberLitAt(fmap,cb.id,cf,cl.id).lit)
+        addEdge("f:"+cb.id+":"+cf,"c:"+cl.id,0,{kind:"client",client:cl},true,0,0);
+    }
   });
   edAllBoxes().forEach(function(b){
     (b.diagram&&b.diagram.nodes||[]).filter(function(n){return n.kind==="splitter"}).forEach(function(n){
@@ -2790,6 +3167,23 @@ function buildLightGraph(){
     });
   });
   return adj;
+}
+/* Entradas extras do VFL: a origem injeta luz ali, então ela conta como
+   entrada da fibra — sem isso, o VFL a partir de um trecho morto (fibra
+   consumida na caixa anterior) não acenderia o splitter da própria caixa.
+   Origem numa fibra: a caixa atual é a entrada. Origem numa entrada de
+   splitter: a fibra que alimenta aquela entrada, na caixa dela. Origem
+   numa saída: as saídas→fibra já são entradas por si só. */
+function edVFLExtraEntries(){
+  if(!edE||!edVFL||!edVFL.src)return [];
+  var src=edVFL.src;
+  if(src.kind==="fiber")return [{cableId:src.cableId,fiber:src.fiber,boxId:edE.id}];
+  if(src.kind==="in"){
+    var found=null;
+    edAllSplices().forEach(function(x){var sp=x.sp;if(sp.kind==="fiber"&&!sp.toKind&&sp.toId===src.nodeId)found={cableId:sp.cableId,fiber:sp.fiber,boxId:x.box.id}});
+    return found?[found]:[];
+  }
+  return [];
 }
 /* Propagação (menor perda acumulada) a partir de UMA origem.
    dir "baixo" só desce (em direção ao cliente); "cima" só sobe;
@@ -2823,7 +3217,7 @@ function edVFLCompute(){
   var origin=edVFLKey(edVFL.src);
   if(!edVFLKeyPos(origin))return null;
   var dir=edVFL.dir||"ambos",srcPw=+edVFL.power||0;
-  var ports=propagateLight(buildLightGraph(),origin,srcPw,dir);
+  var ports=propagateLight(buildLightGraph(edVFLExtraEntries(),"vfl"),origin,srcPw,dir);
   var edges=[],seenEdge={};
   Object.keys(ports).forEach(function(key){
     var b=ports[key];
@@ -3020,7 +3414,7 @@ function popLightUnlitDownstream(seedIds,litBoxIds,litClientIds){
    global: mapa chave -> {power,origin} com a maior potência (quando
    duas origens alcançam o mesmo ponto, vale a mais forte). */
 function popLightCompute(){
-  var adj=buildLightGraph();
+  var adj=buildLightGraph(null,"pop");
   var origins=[];
   els().filter(function(e){return e.type==="pop"}).forEach(function(popEl){
     popLightOrigins(popEl).forEach(function(o){origins.push(o)});
@@ -3128,7 +3522,7 @@ function popLightClientPower(clientId){
 function popLightCTOHTML(e){
   var lp=popLightBoxPower(e.id);
   if(lp)return '<p><span class="badge ok">💡 Luz chegando: <b>'+esc(edFmtDbm(lp.power))+'</b> · '+esc(lp.origin.pop.name)+' · '+esc(lp.origin.olt.name)+' '+esc(lp.origin.portLabel)+'</span></p>';
-  return '<p><span class="badge warn">💡 Sem sinal — nenhuma luz da OLT chega nesta caixa</span></p>';
+  return '<p><span class="badge warn">💡 Sem sinal — nenhuma luz da OLT chega nesta caixa'+esc(lightBlockedFibersText(e.id))+'</span></p>';
 }
 function popLightClientHTML(e){
   var lp=popLightClientPower(e.id);
@@ -3172,7 +3566,7 @@ function popLightRamalHTML(r,i){
   h+='</p>';
   if(r.unlitBoxes.length||r.unlitClients.length){
     h+='<p class="note" style="margin:4px 0 0;color:#b45309"><b>⚠ Sem sinal:</b> a luz para antes de chegar em '+
-      r.unlitBoxes.map(function(b){return esc(b.name)}).join(", ")+
+      r.unlitBoxes.map(function(b){return esc(b.name)+esc(lightBlockedFibersText(b.id))}).join(", ")+
       ((r.unlitBoxes.length&&r.unlitClients.length)?", ":"")+
       r.unlitClients.map(function(c){return esc(c.name)+" (ONU)"}).join(", ")+
       ' — trecho desconectado (fibra sem fusão, saída livre ou cabo sem ligação).</p>';
@@ -3296,6 +3690,11 @@ function edFusStrokeFinish(){
   });
   var end=pts[pts.length-1];
   var target=edFusDropTarget({x:end[0],y:end[1]});
+  var endFiber=(!target&&crossed.length===1)?edFusDropTargetFiber({x:end[0],y:end[1]}):null;
+  if(endFiber&&crossed.length===1){
+    if(edFusConnect(crossed[0],{kind:"fiber",cableId:endFiber.cableId,fiber:endFiber.fiber},true))toast("Emenda criada.");
+    edRender();return;
+  }
   if(target&&crossed.length){
     var ok=0;
     crossed.forEach(function(src){if(edFusConnect(src,target,true))ok++});
@@ -3353,7 +3752,8 @@ function edFusHint(){
     return;
   }
   var noDrop=edClientsWithoutDrop();
-  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão. Clique no <b>nome do splitter</b> para trocar a proporção dele (ou removê-lo) — a luz é recalculada na hora.<br>Arraste um splitter ou um cartão de cabo pelo corpo para mover — as fibras acompanham e a ligação não quebra. Botão <b>▦ Organizar</b> rearranja tudo sem mudar nenhuma ligação."+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
+  var blkF=lightBlockedFibers(edE.id);
+  el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Para EMENDAR o cabo</b>: arraste uma fibra até a fibra de outro cabo, ou clique numa fibra e depois na fibra do outro cabo — a luz atravessa a emenda com 0,02 dB. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão. Clique no <b>nome do splitter</b> para trocar a proporção dele (ou removê-lo) — a luz é recalculada na hora.<br>Arraste um splitter ou um cartão de cabo pelo corpo para mover — as fibras acompanham e a ligação não quebra. Botão <b>▦ Organizar</b> rearranja tudo sem mudar nenhuma ligação."+(blkF.length?("<br><b style='color:#b91c1c'>⚠ Sem sinal: "+blkF.map(function(b){return "fibra "+b.fiber+" ("+ABNT[(b.fiber-1)%12].toLowerCase()+") do "+esc(cableLabel(b.cable))+" consumida na "+esc(b.blockedBy.name)}).join("; ")+"</b> — a luz para na caixa anterior; as outras fibras continuam."):"")+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
   if(edFusPosPrev){
     el.innerHTML+='<div class="row"><button class="btn small" id="fhUndoOrg" type="button">↩ Desfazer organização</button></div>';
     document.getElementById("fhUndoOrg").addEventListener("click",function(){
@@ -3406,14 +3806,27 @@ function edRenderFus(){
       var col=edFusFiberColor(d.n);
       var used=edSplices().some(function(sp){return (sp.kind==="fiber"&&sp.cableId===c.id&&sp.fiber===d.n)||(sp.toKind==="fiber"&&sp.toCableId===c.id&&sp.toFiber===d.n)});
       var sel=!!edFusSelSet["f:"+c.id+":"+d.n];
+      /* A fibra tem luz no grafo mas não chega NESTA caixa: foi consumida
+         numa caixa anterior (sangria no meio do cabo). Não mostra dBm —
+         mostra "Sem sinal" com o motivo no título da bolinha. */
+      var fKey="f:"+c.id+":"+d.n;
+      var fPorts=vflTrace?vflTrace.ports:lightGlobal;
+      var fEntry=fPorts?fPorts[fKey]:null;
+      var fSeg=null;
+      if(fEntry){
+        var fm=vflTrace?lightFiberMaps.vfl:lightFiberMaps.pop;
+        if(fm)fSeg=lightFiberLitAt(fm,c.id,d.n,edE.id);
+      }
+      var fBlocked=fEntry&&fSeg&&!fSeg.lit;
       if(used)s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="12.5" fill="none" stroke="#17202b" stroke-opacity="0.5" stroke-width="2" pointer-events="none"/>';
       if(sel)s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#ff6a00" stroke-width="2.5" pointer-events="none"/>';
-      s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="9.5" fill="'+col+'" stroke="#fff" stroke-width="1.5" data-fiber="'+c.id+":"+d.n+'" style="cursor:pointer"/>';
+      s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="9.5" fill="'+col+'" stroke="#fff" stroke-width="1.5" data-fiber="'+c.id+":"+d.n+'" style="cursor:pointer">'+(fBlocked?'<title>'+esc('Fibra '+d.n+' ('+ABNT[(d.n-1)%12].toLowerCase()+') consumida na '+fSeg.blockedBy.name+' — a luz para na caixa anterior')+'</title>':'')+'</circle>';
       s+='<text x="'+d.x+'" y="'+(d.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="'+edFusTextOn(col)+'" pointer-events="none">'+d.n+'</text>';
-      var fLit=vflTrace?vflTrace.ports["f:"+c.id+":"+d.n]:null;
-      if(fLit){s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(d.x-14,d.y+3.5,fLit.power,"end")}
-      var fLight=(!vflTrace&&lightGlobal)?lightGlobal["f:"+c.id+":"+d.n]:null;
-      if(fLight)s+=edLightPowerText(d.x-14,d.y+3.5,fLight.power,"end");
+      var fLit=vflTrace?fEntry:null;
+      if(fLit&&!fBlocked){s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(d.x-14,d.y+3.5,fLit.power,"end")}
+      var fLight=(!vflTrace&&lightGlobal)?fEntry:null;
+      if(fLight&&!fBlocked)s+=edLightPowerText(d.x-14,d.y+3.5,fLight.power,"end");
+      if(fBlocked)s+='<text x="'+(d.x-14)+'" y="'+(d.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="end" fill="#b91c1c" pointer-events="none">Sem sinal</text>';
     });
     if(cc.client&&cc.clientPos){
       var cp=cc.clientPos;
@@ -3566,7 +3979,7 @@ function bindFusSvg(){
     var cEl=t.closest?t.closest("[data-client]"):null;
     if(cEl){
       var cl2=S.elements.find(function(x){return x.id===cEl.dataset.client});
-      var fed=edSplices().find(function(sp){return sp.toKind==="fiber"&&(edCableClient(cabs().find(function(cb){return cb.id===sp.toCableId}))||{}).id===cEl.dataset.client});
+      var fed=edSplices().find(function(sp){return sp.kind==="out"&&sp.toKind==="fiber"&&(edCableClient(cabs().find(function(cb){return cb.id===sp.toCableId}))||{}).id===cEl.dataset.client});
       toast(cl2?((fed?("Cliente "+cl2.name+" — recebe a luz da Saída "+fed.fromOut+"."):("Cliente "+cl2.name+" — sem fusão: ligue uma saída do splitter na fibra do drop dele."))):"Cliente não encontrado.");
       return;
     }
@@ -3583,6 +3996,17 @@ function bindFusSvg(){
           outSrcs.forEach(function(s2){if(edFusConnect(s2,{kind:"fiber",cableId:fp0[0],fiber:+fp0[1]},outSrcs.length>1))ok++});
           if(ok){edFusSelSet={};toast(ok+" fusão(ões) criada(s).")}
           else if(outSrcs.length>1)toast("Nenhuma fusão criada — a saída já está ligada ou a fibra já está ocupada.");
+          edRender();return;
+        }
+        /* Clique-e-clique fibra → fibra: com uma fibra selecionada, clicar
+           numa fibra livre de OUTRO cabo cria a emenda (a luz atravessa
+           com 0,02 dB). */
+        var fibSrcs=edFusSelSources().filter(function(s2){return s2.kind==="fiber"&&!(s2.cableId===fp0[0]&&s2.fiber===+fp0[1])});
+        if(fibSrcs.length){
+          var okF=0;
+          fibSrcs.forEach(function(s2){if(edFusConnect(s2,{kind:"fiber",cableId:fp0[0],fiber:+fp0[1]},fibSrcs.length>1))okF++});
+          if(okF){edFusSelSet={};toast(okF+" emenda(s) criada(s).")}
+          else if(fibSrcs.length>1)toast("Nenhuma emenda criada — a fibra já está ligada ou a de destino já está ocupada.");
           edRender();return;
         }
         var tgtLink=edSplices().find(function(s){return s.toKind==="fiber"&&s.toCableId===fp0[0]&&s.toFiber===+fp0[1]});
@@ -3696,7 +4120,11 @@ function bindFusSvg(){
         }else{
           var target=edFusDropTarget(p);
           if(target){edFusConnect(d.src,target);edFusSelSet={}}
-          else toast("Solte a fibra sobre o ponto preto de entrada do splitter (ou sobre o splitter).");
+          else{
+            var ftF=edFusDropTargetFiber(p);
+            if(ftF){edFusConnect(d.src,{kind:"fiber",cableId:ftF.cableId,fiber:ftF.fiber});edFusSelSet={}}
+            else toast("Solte a fibra sobre o ponto preto de entrada do splitter, sobre outra fibra (emenda) ou sobre o splitter.");
+          }
         }
       }
       edRender();return;
@@ -3729,7 +4157,7 @@ function edSelectedNodes(){return edE.diagram.nodes.filter(function(n){return ed
    lista de fusões que ficam. */
 function edMaybeUnlinkClientPort(box,kept,cableId,outN){
   if(!box||!box.ports)return;
-  if(kept.some(function(k){return k.toKind==="fiber"&&k.toCableId===cableId}))return;
+  if(kept.some(function(k){return k.kind==="out"&&k.toKind==="fiber"&&k.toCableId===cableId}))return;
   var c=cabs().find(function(x){return x.id===cableId});
   var cl=c?edCableClient(c):null;
   if(!cl)return;
