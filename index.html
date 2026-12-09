@@ -1270,6 +1270,22 @@ function openCTO(e,tab){
 </script>
 <script>
 /* ============ POTÊNCIA ÓPTICA ============ */
+/* Faixa saudável na ONU por tecnologia (recepção downstream, 1490 nm):
+   GPON classe B+: -8 a -27 dBm (padrão de sempre; OLT sem tecnologia
+   registrada é GPON). EPON IEEE 802.3ah 1000BASE-PX20: -3 a -24 dBm —
+   a OLT lança +2 a +7 dBm (tabela 60-6) e a ONU tolera sobrecarga de
+   -3 dBm e sensibilidade de -24 dBm (tabela 60-8 da norma). Módulos
+   vendidos como PX20+ chegam a -27/-6 dBm, mas são graus de fabricante,
+   não a classe IEEE — por isso o padrão EPON aqui é o PX20. */
+var ONU_RANGE={
+ GPON:{min:-27,max:-8,tech:"GPON",desc:"GPON classe B+"},
+ EPON:{min:-24,max:-3,tech:"EPON",desc:"EPON IEEE 802.3ah (1000BASE-PX20)"}
+};
+function onuRange(tech){return ONU_RANGE[tech==="EPON"?"EPON":"GPON"]}
+function onuRangeOk(tech,rx){var r=onuRange(tech);return rx>=r.min&&rx<=r.max}
+function onuRangeText(tech){var r=onuRange(tech);return r.max+" a "+r.min+" dBm ("+r.desc+")"}
+function onuRangeBadge(tech,rx){var r=onuRange(tech);var rng="−"+Math.abs(r.max)+" a −"+Math.abs(r.min)+" dBm";return onuRangeOk(tech,rx)?' <span class="badge ok">✓ na faixa '+r.tech+'</span>':' <span class="badge warn">⚠ fora da faixa '+r.tech+' ('+rng+')</span>'}
+function popLightTech(eq){return eq&&eq.lightTech==="EPON"?"EPON":"GPON"}
 function calcPower(o){
   var lossFiber=(o.distKm||0)*0.35;
   var lossSplit=SPLIT_LOSS[o.splitter]||0;
@@ -1277,7 +1293,7 @@ function calcPower(o){
   var lossFus=(o.fusions||0)*0.05;
   var total=lossFiber+lossSplit+lossConn+lossFus;
   var rx=(o.olt||5)-total;
-  return {rx:rx,total:total,fiber:lossFiber,split:lossSplit,conn:lossConn,fus:lossFus,ok:rx>=-27&&rx<=-8};
+  return {rx:rx,total:total,fiber:lossFiber,split:lossSplit,conn:lossConn,fus:lossFus,ok:onuRangeOk(o.tech,rx)};
 }
 function showPower(pref){
   prefillPower=pref||{};
@@ -1311,8 +1327,10 @@ function renderPower(){
   var defCto=prefillPower.cto||ctos[0];
   var cliPath=prefillPower.cliente?powerPathForClient(prefillPower.cliente):null;
   if(cliPath&&cliPath.cto)defCto=cliPath.cto;
-  var html='<p class="note">Cálculo do orçamento óptico da OLT até a ONU do cliente. Faixa saudável na ONU: <b>-8 a -27 dBm</b> (GPON classe B+).</p>'+
+  var pTech=S.settings.oltTech||"GPON";
+  var html='<p class="note" id="p_range_note">Cálculo do orçamento óptico da OLT até a ONU do cliente. Faixa saudável na ONU: <b>'+esc(onuRangeText(pTech))+'</b>.</p>'+
   '<div class="frow"><div class="f"><label>Potência da OLT (dBm)</label><input id="p_olt" type="number" step="0.1" value="'+(S.settings.oltPower||5)+'"></div>'+
+  '<div class="f"><label>Tecnologia da OLT</label><select id="p_tech"><option value="GPON"'+(pTech==="GPON"?" selected":"")+'>GPON</option><option value="EPON"'+(pTech==="EPON"?" selected":"")+'>EPON</option></select></div>'+
   '<div class="f"><label>Distância total (km)</label><input id="p_dist" type="number" step="0.1" value="3.5"></div></div>'+
   '<div class="frow"><div class="f"><label>Splitter principal</label><select id="p_split">'+Object.keys(SPLIT_LOSS).map(function(s){return '<option '+(defCto&&defCto.splitter===s?"selected":"")+">"+s+"</option>"}).join("")+'</select></div>'+
   '<div class="f"><label>Splitter secundário (opcional)</label><select id="p_split2"><option value="">Nenhum</option>'+Object.keys(SPLIT_LOSS).map(function(s){return "<option>"+s+"</option>"}).join("")+'</select></div></div>'+
@@ -1322,11 +1340,12 @@ function renderPower(){
   (cliPath?(cliPath.cto?(cliPath.cable?('<p class="note">Caminho até o cliente: <b>'+esc(cliPath.cto.name)+'</b>'+(cliPath.cto.splitter?(' · Splitter '+esc(cliPath.cto.splitter)):'')+(cliPath.outN?(' · saída '+cliPath.outN):(cliPath.portN?(' · porta '+cliPath.portN):''))+(cliPath.cable?(' → <b>'+esc(cliPath.cable.name)+'</b>'):'')+' → <b>'+esc(cliPath.client.name)+'</b> · fusões no caminho: <b>'+((cliPath.cto.fusions||[]).length)+'</b> (já no campo Fusões abaixo).</p>'):('<p class="note">Caminho até o cliente: <b>'+esc(cliPath.cto.name)+'</b>'+(cliPath.portN?(' · porta '+cliPath.portN):'')+' → <b>'+esc(cliPath.client.name)+'</b><br><b style="color:#b45309">⚠ Sem cabo drop entre a CTO e o cliente</b> — lance o cabo drop CTO → cliente no mapa e ligue a saída do splitter na fibra dele; o cálculo acima ainda não reflete o caminho real.</p>')):('<p class="note"><b style="color:#b45309">⚠ Cliente sem CTO/cabo drop vinculado</b> — vincule o cliente a uma porta da CTO e lance o cabo drop CTO → cliente no mapa; só então o cálculo reflete o caminho real até ele.</p>')):"")+
   '<div class="actions"><button class="btn primary" id="pCalc">Calcular</button></div><div class="result" id="pResult"></div>';
   openPanel("Cálculo de Potência Óptica",html);
+  document.getElementById("p_tech").addEventListener("change",function(){S.settings.oltTech=this.value;save();var n=document.getElementById("p_range_note");if(n)n.innerHTML='Cálculo do orçamento óptico da OLT até a ONU do cliente. Faixa saudável na ONU: <b>'+esc(onuRangeText(this.value))+'</b>.'});
   document.getElementById("pCalc").addEventListener("click",function(){
-    var o={olt:+val("p_olt")||0,distKm:+val("p_dist")||0,splitter:val("p_split"),connectors:+val("p_conn")||0,fusions:+val("p_fus")||0};
+    var o={olt:+val("p_olt")||0,tech:val("p_tech")||"GPON",distKm:+val("p_dist")||0,splitter:val("p_split"),connectors:+val("p_conn")||0,fusions:+val("p_fus")||0};
     var r=calcPower(o);var s2=val("p_split2");var extra=0;
-    if(s2){extra=SPLIT_LOSS[s2]||0;r.total+=extra;r.rx-=extra;r.ok=r.rx>=-27&&r.rx<=-8}
-    S.settings.oltPower=o.olt;save();
+    if(s2){extra=SPLIT_LOSS[s2]||0;r.total+=extra;r.rx-=extra;r.ok=onuRangeOk(o.tech,r.rx)}
+    S.settings.oltPower=o.olt;S.settings.oltTech=o.tech;save();
     var el=document.getElementById("pResult");
     el.className="result "+(r.ok?"ok":"bad");
     el.innerHTML=(r.ok?"✓ APROVADO":"✗ FORA DA FAIXA")+" — Potência na ONU: <b>"+r.rx.toFixed(2)+" dBm</b><br><span style='font-weight:400;font-size:13px'>Perdas: fibra "+r.fiber.toFixed(2)+" dB · splitter "+r.split.toFixed(2)+" dB"+(extra?" · splitter 2: "+extra.toFixed(2)+" dB":"")+" · conectores "+r.conn.toFixed(2)+" dB · fusões "+r.fus.toFixed(2)+" dB · total "+r.total.toFixed(2)+" dB</span>";
@@ -1730,10 +1749,10 @@ function seedCatalogs(){return {
  caixa:[{name:"CTO 16 portas",spec:"Splitter 1:16 · IP65"},{name:"CEO 24 fibras",spec:"Caixa de emenda óptica"},{name:"Caixa de passagem subterrânea",spec:"Tampa de ferro fundido"}],
  cabo:[{name:"1 FO Drop Flat",spec:"Drop flat 1 fibra"},{name:"6 FO AS-80",spec:"AS-80 · 6 fibras"},{name:"12 FO AS-80",spec:"AS-80 · 12 fibras"},{name:"24 FO AS-80 (2 tubos)",spec:"AS-80 · 24 fibras"},{name:"32 FO AS-80",spec:"AS-80 · 32 fibras"},{name:"36 FO AS-120 (6 tubos)",spec:"AS-120 · 36 fibras"},{name:"48 FO AS-120 (4 tubos)",spec:"AS-120 · 48 fibras"}],
  splitter:[{name:"Splitter balanceado 1:2",spec:"3,0 dB"},{name:"Splitter balanceado 1:8",spec:"9,6 dB"},{name:"Splitter balanceado 1:16",spec:"13,3 dB"},{name:"Splitter desbalanceado 1:2",spec:"Razões 1/99 a 45/55"}],
- olt:[{name:"Huawei MA5800",spec:"GPON · chassis"},{name:"FiberHome AN6000",spec:"GPON"},{name:"ZTE C320",spec:"GPON · compacta"}],
+ olt:[{name:"Huawei MA5800",spec:"GPON · chassis"},{name:"FiberHome AN6000",spec:"GPON"},{name:"ZTE C320",spec:"GPON · compacta"},{name:"OLT EPON 8 portas",spec:"EPON · 1000BASE-PX20"}],
  ativo:[{name:"Switch gerenciável 24 portas",spec:"24× RJ45 + 4× SFP"},{name:"Roteador de borda",spec:"2× SFP+ 10G"}],
- gbic:[{name:"SFP GPON OLT C+",spec:"+3 a +7 dBm"},{name:"SFP+ 10G LR",spec:"1310 nm · 10 km"}],
- equipCliente:[{name:"ONU GPON bridge",spec:"1× GE"},{name:"ONU Wi-Fi AC1200",spec:"Dual band"},{name:"Roteador Wi-Fi 6",spec:"AX1800"}],
+ gbic:[{name:"SFP GPON OLT C+",spec:"+3 a +7 dBm"},{name:"SFP EPON OLT PX20",spec:"+2 a +7 dBm"},{name:"SFP+ 10G LR",spec:"1310 nm · 10 km"}],
+ equipCliente:[{name:"ONU GPON bridge",spec:"1× GE"},{name:"ONU EPON bridge",spec:"1× GE"},{name:"ONU Wi-Fi AC1200",spec:"Dual band"},{name:"Roteador Wi-Fi 6",spec:"AX1800"}],
  rack:[{name:"Rack 19\" 12U",spec:"Parede"},{name:"Rack 19\" 24U",spec:"Piso"},{name:"Rack outdoor",spec:"IP55 com ventilação"}],
  dio:[{name:"DIO 24 portas",spec:"1U · LC/APC"},{name:"DIO 48 portas",spec:"2U · LC/APC"},{name:"DIO 288 portas",spec:"Alta densidade"}],
  torre:[{name:"Torre autoportante 20 m",spec:"Galvanizada"},{name:"Torre estaiada 30 m",spec:"Galvanizada"}],
@@ -3357,7 +3376,7 @@ function edVFLStop(){
   toast("VFL desligado.");
 }
 /* ---------- LUZ AUTOMÁTICA DO POP ----------
-   A luz sai de cada porta GPON da OLT com a luz ligada e entra na rede
+   A luz sai de cada porta PON da OLT com a luz ligada e entra na rede
    pelo MESMO grafo do VFL (buildLightGraph + propagateLight, só
    "baixo"): porta OLT -> manobra -> porta DIO -> fibra N dos cabos
    vinculados ao DIO (a porta N do DIO alimenta a fibra N do cabo), ou
@@ -3367,13 +3386,15 @@ function edVFLStop(){
    leitura (sem cache), então qualquer ligação, fusão, splitter ou cabo
    que mudar já aparece certo na próxima abertura da aba Luz, da CTO ou
    do cliente — sem apertar nada além de ligar a luz. Os campos
-   lightOn / lightPower / lightPortPower vivem no equipamento OLT
-   (popData) e são salvos com o projeto, como o resto do POP. */
+   lightOn / lightPower / lightPortPower / lightTech vivem no equipamento OLT
+   (popData) e são salvos com o projeto, como o resto do POP. A faixa
+   saudável na ONU segue a tecnologia da OLT de origem (onuRange). */
 function popLightEnsureOLT(eq){
   if(!eq)return;
   if(eq.lightOn==null)eq.lightOn=false;
   if(eq.lightPower==null||isNaN(+eq.lightPower))eq.lightPower=+(S.settings.oltPower||5);
   if(!eq.lightPortPower||typeof eq.lightPortPower!=="object")eq.lightPortPower={};
+  if(eq.lightTech!=="EPON"&&eq.lightTech!=="GPON")eq.lightTech="GPON";
 }
 function popLightPortPower(eq,portId){
   popLightEnsureOLT(eq);
@@ -3409,9 +3430,9 @@ function popLightDioEntries(popEl,dioEq,num){
   });
   return out;
 }
-/* Origens de luz de UM pop: uma por (porta GPON ligada x fibra de
+/* Origens de luz de UM pop: uma por (porta PON ligada x fibra de
    cabo alcançada). Retorna [{pop,olt,portId,portLabel,portRef,power,
-   entry:{key,cable,fiber,via,dioName,dioPort}}]. */
+   tech,entry:{key,cable,fiber,via,dioName,dioPort}}]. */
 function popLightOrigins(popEl){
   var out=[];
   var d=popEl&&popEl.popData;if(!d)return out;
@@ -3439,7 +3460,7 @@ function popLightOrigins(popEl){
         });
       }
       entries.forEach(function(en){
-        out.push({pop:popEl,olt:eq,portId:p.id,portLabel:p.label,portRef:p.ref,power:popLightPortPower(eq,p.id),entry:en});
+        out.push({pop:popEl,olt:eq,portId:p.id,portLabel:p.label,portRef:p.ref,power:popLightPortPower(eq,p.id),tech:popLightTech(eq),entry:en});
       });
     });
   });
@@ -3628,7 +3649,7 @@ function popLightTreeHTML(r){
     var kids=r.children[key]||[];
     var note="";
     if(key.indexOf("c:")===0){
-      note=(p.power>=-27&&p.power<=-8)?' <span class="badge ok">✓ na faixa GPON</span>':' <span class="badge warn">⚠ fora da faixa GPON (−8 a −27 dBm)</span>';
+      note=onuRangeBadge(r.origin.tech,p.power);
     }else if(!kids.length){
       if(key===r.origin.entry.key)note=' <span class="luz-stop">· Sem sinal — esta fibra não está ligada a nenhum splitter; a luz para aqui.</span>';
       else note=' <span class="luz-stop">· a luz para aqui — sem ligação adiante.</span>';
@@ -3641,7 +3662,7 @@ function popLightTreeHTML(r){
 }
 function popLightRamalHTML(r,i){
   var o=r.origin;
-  var h='<div class="listcard luz-ramal"><b>Ramal '+(i+1)+' — '+esc(o.olt.name)+' '+esc(o.portLabel)+' · +'+esc(edFmtDbm(o.power))+'</b><br><span style="color:#475569">'+esc(popLightOriginLabel(o))+'</span>';
+  var h='<div class="listcard luz-ramal"><b>Ramal '+(i+1)+' — '+esc(o.olt.name)+' '+esc(o.portLabel)+(o.tech==="EPON"?" · EPON":"")+' · +'+esc(edFmtDbm(o.power))+'</b><br><span style="color:#475569">'+esc(popLightOriginLabel(o))+'</span>';
   h+='<div style="margin-top:6px">'+popLightTreeHTML(r)+'</div>';
   if(r.sameNameHint&&r.sameNameHint.length){
     h+='<p class="note" style="margin:8px 0 0;color:#b45309"><b>⚠ Nome duplicado?</b> Esta fibra ('+esc(o.entry.cable.name)+' · fibra '+o.entry.fiber+') não tem fusão, mas existe outro cabo com o mesmo nome com fusão em '+r.sameNameHint.map(function(hh){return '<b>'+esc(cableLabel(hh.cable))+'</b> → '+esc(hh.box.name)}).join("; ")+'. O DIO pode estar vinculado ao cabo errado — confira em "Vincular Cabos" qual dos dois está ligado na '+esc(o.portLabel)+'.</p>';
@@ -3691,7 +3712,9 @@ function popLightRenderLuz(){
     popLightEnsureOLT(eq);
     h+='<div class="listcard"><b>'+esc(eq.name)+'</b> · '+(eq.slots||1)+' slot(s) · '+(eq.perSlot||8)+' portas/slot';
     h+='<div class="frow" style="margin-top:8px"><div class="f"><label>Fonte de luz (OLT) — potência de saída (dBm)</label><input type="number" step="0.1" data-luz-pw="'+eq.id+'" value="'+eq.lightPower+'"></div>';
+    h+='<div class="f"><label>Tecnologia da OLT</label><select data-luz-tech="'+eq.id+'"><option value="GPON"'+(popLightTech(eq)==="GPON"?" selected":"")+'>GPON</option><option value="EPON"'+(popLightTech(eq)==="EPON"?" selected":"")+'>EPON</option></select></div>';
     h+='<div class="f"><label>Luz</label><button class="btn '+(eq.lightOn?"primary":"")+'" data-luz-toggle="'+eq.id+'">'+(eq.lightOn?"💡 Luz ligada — clique para desligar":"○ Luz desligada — clique para ligar")+'</button></div></div>';
+    h+='<p class="note" style="margin:4px 0 0">Faixa saudável na ONU: <b>'+esc(onuRangeText(popLightTech(eq)))+'</b>.</p>';
     h+='<table class="tbl"><thead><tr><th>Porta</th><th>Destino (manobra/DIO → cabo)</th><th>Potência (dBm)</th><th>Estado</th></tr></thead><tbody>';
     popPortsOf(eq).filter(function(p){return p.group==="GPON"}).forEach(function(p){
       var patch=popLightPatchOf(popE,p.id);
@@ -3739,6 +3762,7 @@ function popLightRenderLuz(){
   wrap.innerHTML=h;
   wrap.querySelectorAll("[data-luz-toggle]").forEach(function(b){b.addEventListener("click",function(){var eq=popEqById(b.dataset.luzToggle);if(!eq)return;popLightEnsureOLT(eq);eq.lightOn=!eq.lightOn;popRender();toast(eq.lightOn?("Luz ligada: "+eq.name+" (salve para gravar)."):("Luz desligada: "+eq.name+" (salve para gravar)."))})});
   wrap.querySelectorAll("[data-luz-pw]").forEach(function(inp){inp.addEventListener("change",function(){var eq=popEqById(inp.dataset.luzPw);if(!eq)return;var v=parseFloat(inp.value);if(!isNaN(v)){popLightEnsureOLT(eq);eq.lightPower=v;popRender()}})});
+  wrap.querySelectorAll("[data-luz-tech]").forEach(function(sel){sel.addEventListener("change",function(){var eq=popEqById(sel.dataset.luzTech);if(!eq)return;popLightEnsureOLT(eq);eq.lightTech=sel.value==="EPON"?"EPON":"GPON";eq.sub=popOltSub(eq);popRender();toast("Tecnologia da "+eq.name+": "+eq.lightTech+" (salve para gravar).")})});
   wrap.querySelectorAll("[data-luz-portpw]").forEach(function(inp){inp.addEventListener("change",function(){var parts=inp.dataset.luzPortpw.split(":");var eq=popEqById(parts[0]);if(!eq)return;popLightEnsureOLT(eq);var pid=parts.slice(1).join(":");var v=inp.value.trim();if(v===""||isNaN(parseFloat(v)))delete eq.lightPortPower[pid];else eq.lightPortPower[pid]=parseFloat(v);popRender()})});
   wrap.querySelectorAll("[data-ligar-dio]").forEach(function(b){b.addEventListener("click",function(){var eq=popEqById(b.dataset.ligarDio);if(!eq)return;popLinkModal(eq,+b.dataset.dioPort||null)})});
 }
@@ -4564,6 +4588,7 @@ function ensurePop(e){
       if(eq.lightOn==null)eq.lightOn=false;
       if(eq.lightPower==null||isNaN(+eq.lightPower))eq.lightPower=+(S.settings.oltPower||5);
       if(!eq.lightPortPower||typeof eq.lightPortPower!=="object")eq.lightPortPower={};
+      if(eq.lightTech!=="EPON"&&eq.lightTech!=="GPON")eq.lightTech="GPON";
     }
     if(eq.kind==="dio"){
       if(!eq.ports)eq.ports=24;
@@ -4696,8 +4721,9 @@ function popClickPort(pid){
 }
 /* ---------- canvas 2D ---------- */
 var POP_COLORS={olt:"#ff6a00",dio:"#0891b2",ativo:"#2563eb",energia:"#12a150"};
+function popOltSub(eq){return ((eq.slots||1)*(eq.perSlot||8))+" portas "+popLightTech(eq)+" · "+(eq.slots||1)+" slot(s) · "+(eq.uplinks||0)+" uplinks"}
 function popBadge(eq){
-  if(eq.kind==="olt")return (eq.slots||1)+" SLOT"+((eq.slots||1)>1?"S":"")+" · GPON";
+  if(eq.kind==="olt")return (eq.slots||1)+" SLOT"+((eq.slots||1)>1?"S":"")+" · "+popLightTech(eq);
   if(eq.kind==="dio")return (eq.ports||24)+"P · "+(eq.u||1)+"U";
   if(eq.kind==="ativo")return eq.tipo==="SERVIDOR"?((eq.sfp||8)+"P · SERVER"):(((eq.rj45||0)+(eq.sfp||0))+"P · "+esc(eq.tipo||"SWITCH"));
   if(eq.kind==="energia")return esc(eq.tipo||"Bateria");
@@ -4750,7 +4776,7 @@ function popCardHTML(eq){
       var groups=[];
       ports.forEach(function(p){if(groups.indexOf(p.group)<0)groups.push(p.group)});
       groups.forEach(function(g){
-        h+='<div class="psec">'+esc(eq.kind==="olt"?(g==="UP"?"UPLINK":"GPON"):g)+'</div><div class="pgrid">'+ports.filter(function(p){return p.group===g}).map(function(p){return popChipHTML(eq,p)}).join("")+"</div>";
+        h+='<div class="psec">'+esc(eq.kind==="olt"?(g==="UP"?"UPLINK":popLightTech(eq)):g)+'</div><div class="pgrid">'+ports.filter(function(p){return p.group===g}).map(function(p){return popChipHTML(eq,p)}).join("")+"</div>";
       });
     }
     if(eq.kind==="dio"){
@@ -5234,7 +5260,8 @@ var OLT_MODELS=[
  {value:"custom",label:"Configuração Personalizada"},
  {value:"huawei",label:"OLT Huawei MA5608T 2x16",slots:2,perSlot:16,uplinks:2,u:2},
  {value:"vsol",label:"OLT V-Sol 8 Portas 1x8",slots:1,perSlot:8,uplinks:2,u:1},
- {value:"zte",label:"OLT ZTE C320 2x16",slots:2,perSlot:16,uplinks:4,u:2}
+ {value:"zte",label:"OLT ZTE C320 2x16",slots:2,perSlot:16,uplinks:4,u:2},
+ {value:"epon",label:"OLT EPON 8 Portas 1x8",slots:1,perSlot:8,uplinks:2,u:1,tech:"EPON"}
 ];
 document.getElementById("popAddOLT").addEventListener("click",function(){
   if(!popE)return;
@@ -5267,7 +5294,9 @@ document.getElementById("popAddOLT").addEventListener("click",function(){
     var m=OLT_MODELS.find(function(x){return x.value===pselVal("po_modelo")});
     var slots=+val("po_slots")||1,per=+val("po_ports")||8,up=+val("po_up")||0,u=+val("po_u")||1;
     var pos=popNextPos();
-    popE.popData.equips.push({id:uid(),kind:"olt",name:popNextName("OLT"),model:m?m.label:"Configuração Personalizada",slots:slots,perSlot:per,ports:slots*per,uplinks:up,u:u,sub:(slots*per)+" portas GPON · "+slots+" slot(s) · "+up+" uplinks",x:pos.x,y:pos.y,open:true});
+    var neq={id:uid(),kind:"olt",name:popNextName("OLT"),model:m?m.label:"Configuração Personalizada",slots:slots,perSlot:per,ports:slots*per,uplinks:up,u:u,lightTech:(m&&m.tech)||"GPON",x:pos.x,y:pos.y,open:true};
+    neq.sub=popOltSub(neq);
+    popE.popData.equips.push(neq);
     closePopModal();popTab="canvas";popRender();toast("OLT adicionada (salve para gravar).");
   });
 });
