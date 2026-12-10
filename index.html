@@ -491,6 +491,11 @@ svg text{font-family:inherit}
 .fh-mini{display:none;width:100%;border:0;background:none;text-align:left;font-weight:700;font-size:13px;color:#17202b;min-height:40px;padding:4px 0}
 
 </style>
+<!-- Firebase (CDN, versão compatível): Auth + Realtime Database da nuvem.
+     Se o SDK não carregar (sem internet), o aplicativo funciona só local. -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body>
 <div id="app">
@@ -847,6 +852,58 @@ function cableLabel(c){
   var t=cableLinksText(c);
   return c.name+" · "+(c.fibers||0)+"F"+(t?(" · "+t):"")+cableDupSuffix(c);
 }
+/* ---------- ELEMENTOS COM NOME DUPLICADO ----------
+   O mesmo problema dos cabos (ver acima) vale para as caixas: dois
+   elementos distintos com o mesmo nome no MESMO projeto são
+   indistinguíveis no mapa, nas listas e nos editores — foi assim que
+   o ROMA 1 acumulou 3 CTO-46, 2 CTO-36 e 2 CEO-06. Por isso:
+   (a) o nome de um elemento novo nunca reusa um nome existente
+       (nextName usa o maior NN do prefixo + 1, não a contagem);
+   (b) criar/renomear para um nome já usado é bloqueado, com sugestão
+       do próximo nome livre do mesmo prefixo;
+   (c) na importação KML/KMZ/CSV, nomes que colidem são renomeados
+       automaticamente com " (2)", " (3)"... e a importação relata
+       quantos foram renomeados.
+   A comparação ignora espaços nas pontas e maiúsculas/minúsculas.
+   Duplicatas JÁ EXISTENTES nos dados não são tocadas — a regra só
+   impede novas. O motor de luz segue o ID interno, nunca o nome. */
+function elementNameTaken(name,exceptId){
+  var n=String(name||"").trim().toLowerCase();
+  if(!n)return false;
+  return els().some(function(e){return e.id!==exceptId&&String(e.name||"").trim().toLowerCase()===n});
+}
+function elementSuggestName(base){
+  var b=String(base||"").trim()||"Elemento";
+  var paren=b.match(/^(.*) \((\d+)\)$/);
+  if(paren){var n2=+paren[2],c2;do{n2++;c2=paren[1]+" ("+n2+")"}while(elementNameTaken(c2));return c2}
+  var m=b.match(/^(.*?)([\s\-_]*)(\d+)$/);
+  if(m){
+    var stem=m[1].replace(/[\s\-_]+$/,"");
+    var sep=m[2]||"-";
+    var num=+m[3],cand;
+    var pad=m[3].length>1&&m[3][0]==="0";
+    do{num++;cand=stem+sep+(pad?String(num).padStart(2,"0"):String(num))}while(elementNameTaken(cand));
+    return cand;
+  }
+  var n=2,cand2;
+  do{cand2=b+" ("+n+")";n++}while(elementNameTaken(cand2));
+  return cand2;
+}
+function elementDupWarn(nm){
+  var sug=elementSuggestName(nm);
+  toast("\u26a0 J\u00e1 existe um elemento com esse nome ("+nm+") \u2014 dois elementos com o mesmo nome confundem o mapa, as fus\u00f5es e a luz. Sugest\u00e3o: "+sug+".");
+  return sug;
+}
+/* Nome livre para importação: mantém o nome original quando livre;
+   quando colide, acrescenta " (2)", " (3)"... (nunca muda o número
+   do prefixo, para não confundir com a próxima caixa da série). */
+function uniqueImportName(base,taken){
+  var b=String(base||"Importado").trim()||"Importado";
+  if(!taken(b))return {name:b,renamed:false};
+  var m=b.match(/^(.*) \((\d+)\)$/);var stem=m?m[1]:b;var n=m?+m[2]:1,cand;
+  do{n++;cand=stem+" ("+n+")"}while(taken(cand));
+  return {name:cand,renamed:true};
+}
 
 /* ============ MAPA (estilo Nandex) — OpenStreetMap claro (rua, padrão) + Esri World Imagery (satélite); Esri World Street Map como alternativa/fallback. Sem CARTO (hoje exige chave de API). ============ */
 var CENTER=[-2.2448,-49.4955];
@@ -1085,12 +1142,21 @@ function finishDraw(){
   setTool("select");
 }
 function nextName(type){
-  var prefix={cto:"CTO",ceo:"CEO",pop:"POP",poste:"P",torre:"TORRE",duto:"DUTO",cliente:"Cliente",reserva:"RT"}[type]||"EL";
-  var n=els().filter(function(e){return e.type===type}).length+1;
-  return type==="cliente"?prefix+" "+n:prefix+"-"+String(n).padStart(2,"0");
+  /* Maior NN já usado com o prefixo do tipo + 1 (não a contagem: excluir
+     uma caixa não pode fazer a próxima reusar um nome existente). */
+  var prefix={cto:"CTO",ceo:"CEO",pop:"POP",poste:"P",torre:"TORRE",duto:"DUTO",cliente:"Cliente",reserva:"RT",condominio:"COND",passagem:"CP"}[type]||"EL";
+  var re=new RegExp("^"+prefix+"[\\s\\-_]*([0-9]+)$","i");
+  var max=0;
+  els().forEach(function(e){if(e.type!==type)return;var m=String(e.name||"").match(re);if(m)max=Math.max(max,+m[1])});
+  var n=max+1;
+  var cand=type==="cliente"?prefix+" "+n:prefix+"-"+String(n).padStart(2,"0");
+  while(elementNameTaken(cand))cand=elementSuggestName(cand);
+  return cand;
 }
-function createElement(type,lat,lng){
-  var e={id:uid(),projectId:S.active,type:type,name:nextName(type),lat:lat,lng:lng,online:true,obs:""};
+function createElement(type,lat,lng,name){
+  var nm=name?String(name).trim():nextName(type);
+  if(elementNameTaken(nm)){var sug=elementDupWarn(nm);return null}
+  var e={id:uid(),projectId:S.active,type:type,name:nm,lat:lat,lng:lng,online:true,obs:""};
   if(type==="cto"){e.splitter="1:16";e.ports=[];e.fusions=[];syncPorts(e)}
   if(type==="cliente"){e.plan="Premium 250 Mega";e.pppoe="";e.onu="";e.address="";e.phone=""}
   if(type==="poste"){e.height="9 m";e.material="Concreto";e.owner="Roma Telecom"}
@@ -1098,6 +1164,7 @@ function createElement(type,lat,lng){
   if(type==="pop"){e.olt="";e.address=""}
   S.elements.push(e);save();renderAll();openElement(e.id);
   toast(TYPE_META[type].label+" criado(a): "+e.name);
+  return e;
 }
 function syncPorts(e){
   var n=parseInt(String(e.splitter||"1:16").split(":")[1]||"16",10);
@@ -1153,7 +1220,8 @@ function openElement(id){
    '<p class="note">Coordenadas: '+e.lat.toFixed(6)+", "+e.lng.toFixed(6)+'</p>'+
    '<div class="actions"><button class="btn primary" id="eSave">Salvar</button><button class="btn" id="eCenter">Centralizar no mapa</button><button class="btn danger" id="eDel">Excluir</button></div>');
   document.getElementById("eSave").addEventListener("click",function(){
-    e.name=val("e_name")||e.name;e.online=val("e_online")==="1";e.obs=val("e_obs");
+    var nm=val("e_name")||e.name;if(elementNameTaken(nm,e.id)){document.getElementById("e_name").value=elementDupWarn(nm);return}
+    e.name=nm;e.online=val("e_online")==="1";e.obs=val("e_obs");
     if(e.type==="poste"){e.height=val("e_height");e.material=val("e_mat");e.owner=val("e_owner")}
     if(e.type==="reserva")e.meters=+val("e_meters")||0;
     if(e.type==="pop"){e.olt=val("e_olt");e.address=val("e_addr")}
@@ -1181,7 +1249,7 @@ function openCliente(e){
    popLightClientHTML(e)+
    '<p class="note">Coordenadas: '+e.lat.toFixed(6)+", "+e.lng.toFixed(6)+'</p>'+
    '<div class="actions"><button class="btn primary" id="cSave">Salvar</button><button class="btn" id="cPower">Calcular potência até aqui</button><button class="btn danger" id="cDel">Excluir</button></div>');
-  document.getElementById("cSave").addEventListener("click",function(){e.name=val("c_name")||e.name;e.plan=val("c_plan");e.online=val("c_online")==="1";e.pppoe=val("c_pppoe");e.onu=val("c_onu");e.phone=val("c_phone");e.address=val("c_addr");save();renderAll();closePanel();toast("Cliente salvo: "+e.name)});
+  document.getElementById("cSave").addEventListener("click",function(){var nm=val("c_name")||e.name;if(elementNameTaken(nm,e.id)){document.getElementById("c_name").value=elementDupWarn(nm);return}e.name=nm;e.plan=val("c_plan");e.online=val("c_online")==="1";e.pppoe=val("c_pppoe");e.onu=val("c_onu");e.phone=val("c_phone");e.address=val("c_addr");save();renderAll();closePanel();toast("Cliente salvo: "+e.name)});
   document.getElementById("cDel").addEventListener("click",function(){delElement(e.id)});
   document.getElementById("cPower").addEventListener("click",function(){showPower({cliente:e.name})});
 }
@@ -1249,7 +1317,7 @@ function openCTO(e,tab){
   openPanel("CTO · "+e.name,body);
   document.querySelectorAll("[data-ctotab]").forEach(function(b){b.addEventListener("click",function(){openCTO(e,b.dataset.ctotab)})});
   if(tab==="dados"){
-    document.getElementById("tSave").addEventListener("click",function(){e.name=val("t_name")||e.name;e.splitter=val("t_splitter");e.online=val("t_online")==="1";e.ref=val("t_ref");e.obs=val("t_obs");var _sn=edSyncNodeToBoxSplitter(e);var _pr=_sn?edPruneOutSplices(e,_sn.id,parseInt(String(e.splitter).split(":")[1],10)||16):0;syncPorts(e);save();renderAll();openCTO(e,"dados");toast("CTO salva: "+e.name+(_pr?(" · "+_pr+" fusão(ões) de saída(s) removida(s) — o novo splitter tem menos saídas."):""))});
+    document.getElementById("tSave").addEventListener("click",function(){var nm=val("t_name")||e.name;if(elementNameTaken(nm,e.id)){document.getElementById("t_name").value=elementDupWarn(nm);return}e.name=nm;e.splitter=val("t_splitter");e.online=val("t_online")==="1";e.ref=val("t_ref");e.obs=val("t_obs");var _sn=edSyncNodeToBoxSplitter(e);var _pr=_sn?edPruneOutSplices(e,_sn.id,parseInt(String(e.splitter).split(":")[1],10)||16):0;syncPorts(e);save();renderAll();openCTO(e,"dados");toast("CTO salva: "+e.name+(_pr?(" · "+_pr+" fusão(ões) de saída(s) removida(s) — o novo splitter tem menos saídas."):""))});
     document.getElementById("tDel").addEventListener("click",function(){delElement(e.id)});
     document.getElementById("tPower").addEventListener("click",function(){showPower({cto:e})});
   }
@@ -1583,18 +1651,18 @@ function exportPostesCSV(){
 }
 function importKMLText(text){
   var doc=new DOMParser().parseFromString(text,"text/xml");
-  var added=0;
+  var added=0,renamed=0;
   doc.querySelectorAll("Placemark").forEach(function(pmEl){
     var name=(pmEl.querySelector("name")||{}).textContent||"Importado";
     var point=pmEl.querySelector("Point coordinates");
     var line=pmEl.querySelector("LineString coordinates");
     var poly=pmEl.querySelector("Polygon coordinates");
     function parseCoords(el){return el.textContent.trim().split(/\s+/).map(function(pair){var a=pair.split(",");return [+a[1],+a[0]]}).filter(function(p){return !isNaN(p[0])&&!isNaN(p[1])})}
-    if(point){var c=parseCoords(point)[0];if(c){var type=/cto/i.test(name)?"cto":/pop/i.test(name)?"pop":/poste/i.test(name)?"poste":/ceo/i.test(name)?"ceo":"poste";var e={id:uid(),projectId:S.active,type:type,name:name,lat:c[0],lng:c[1],online:true,obs:"Importado de KMZ/KML"};if(type==="cto"){e.splitter="1:16";e.ports=[];e.fusions=[];syncPorts(e)}S.elements.push(e);added++}}
-    else if(line){var pts=parseCoords(line);if(pts.length>1){S.cables.push({id:uid(),projectId:S.active,name:name,fibers:24,ctype:"ASU aéreo",color:"#2563eb",points:pts});added++}}
+    if(point){var c=parseCoords(point)[0];if(c){var type=/cto/i.test(name)?"cto":/pop/i.test(name)?"pop":/poste/i.test(name)?"poste":/ceo/i.test(name)?"ceo":"poste";var r=uniqueImportName(name,function(n){return elementNameTaken(n)});if(r.renamed)renamed++;var e={id:uid(),projectId:S.active,type:type,name:r.name,lat:c[0],lng:c[1],online:true,obs:"Importado de KMZ/KML"};if(type==="cto"){e.splitter="1:16";e.ports=[];e.fusions=[];syncPorts(e)}S.elements.push(e);added++}}
+    else if(line){var pts=parseCoords(line);if(pts.length>1){var rc=uniqueImportName(name,function(n){return cableNameTaken(n)});if(rc.renamed)renamed++;S.cables.push({id:uid(),projectId:S.active,name:rc.name,fibers:24,ctype:"ASU aéreo",color:"#2563eb",points:pts});added++}}
     else if(poly){var pp=parseCoords(poly);if(pp.length>2){S.areas.push({id:uid(),projectId:S.active,name:name,bairro:"",points:pp});added++}}
   });
-  return added;
+  return {added:added,renamed:renamed};
 }
 function handleImportFile(file){
   var ext=(file.name.split(".").pop()||"").toLowerCase();
@@ -1605,21 +1673,22 @@ function handleImportFile(file){
   if(ext==="csv"){
     file.text().then(function(t){
       var lines=t.replace(/^﻿/,"").split(/\r?\n/).filter(function(l){return l.trim()});if(lines.length<2){toast("CSV vazio.");return}
-      var added=0;
+      var added=0,renamed=0;
       lines.slice(1).forEach(function(l){
         var cols=l.split(";").map(function(x){return x.replace(/^"|"$/g,"")});
         if(!cols[0])return;
         var lat=parseFloat(String(cols[7]||"").replace(",",".")),lng=parseFloat(String(cols[8]||"").replace(",","."));
-        S.elements.push({id:uid(),projectId:S.active,type:"cliente",name:cols[0],plan:cols[1]||"",pppoe:cols[2]||"",onu:cols[3]||"",phone:cols[4]||"",address:cols[5]||"",online:true,lat:isNaN(lat)?CENTER[0]:lat,lng:isNaN(lng)?CENTER[1]:lng,obs:"Importado de CSV"});
+        var rcsv=uniqueImportName(cols[0],function(n){return elementNameTaken(n)});if(rcsv.renamed)renamed++;
+        S.elements.push({id:uid(),projectId:S.active,type:"cliente",name:rcsv.name,plan:cols[1]||"",pppoe:cols[2]||"",onu:cols[3]||"",phone:cols[4]||"",address:cols[5]||"",online:true,lat:isNaN(lat)?CENTER[0]:lat,lng:isNaN(lng)?CENTER[1]:lng,obs:"Importado de CSV"});
         added++;
       });
-      save();renderAll();toast(added+" cliente(s) importado(s) do CSV.");
+      save();renderAll();toast(added+" cliente(s) importado(s) do CSV."+(renamed?(" "+renamed+" renomeado(s) por nome duplicado."):""));
     });
     return;
   }
-  if(ext==="kml"){file.text().then(function(t){var n=importKMLText(t);save();renderAll();fitImported();toast(n+" item(ns) importado(s) do KML.")});return}
+  if(ext==="kml"){file.text().then(function(t){var r=importKMLText(t);save();renderAll();fitImported();toast(r.added+" item(ns) importado(s) do KML."+(r.renamed?(" "+r.renamed+" renomeado(s) por nome duplicado."):""))});return}
   if(ext==="kmz"){
-    readKMZ(file).then(function(t){var n=importKMLText(t);save();renderAll();fitImported();toast(n+" item(ns) importado(s) do KMZ.")}).catch(function(){toast("Não foi possível abrir o KMZ. Tente importar o .kml dele.")});
+    readKMZ(file).then(function(t){var r=importKMLText(t);save();renderAll();fitImported();toast(r.added+" item(ns) importado(s) do KMZ."+(r.renamed?(" "+r.renamed+" renomeado(s) por nome duplicado."):""))}).catch(function(){toast("Não foi possível abrir o KMZ. Tente importar o .kml dele.")});
     return;
   }
   toast("Formato não suportado. Use .kmz, .kml, .json ou .csv.");
@@ -1774,22 +1843,15 @@ TYPE_META.condominio={label:"Condomínio",cls:"condominio",txt:"COND",group:"con
 TYPE_META.passagem={label:"Caixa de passagem",cls:"passagem",txt:"CP",group:"subt"};
 groups.condominios=L.layerGroup().addTo(map);
 var baseGroup=L.layerGroup().addTo(map);
-var _nextName=nextName;
-nextName=function(type){
-  if(type==="condominio")return "COND-"+String(els().filter(function(e){return e.type==="condominio"}).length+1).padStart(2,"0");
-  if(type==="passagem")return "CP-"+String(els().filter(function(e){return e.type==="passagem"}).length+1).padStart(2,"0");
-  return _nextName(type);
-};
 var _createElement=createElement;
-createElement=function(type,lat,lng){
-  if(type==="regua"||type==="duto")return;
-  _createElement(type,lat,lng);
-  var e=S.elements[S.elements.length-1];
-  if(e&&e.projectId===S.active&&Math.abs(e.lat-lat)<1e-9&&Math.abs(e.lng-lng)<1e-9){
-    if(e.status==null)e.status="projeto";
-    e.history=e.history||[{ts:Date.now(),text:"Elemento criado no mapa"}];
-    save();
-  }
+createElement=function(type,lat,lng,name){
+  if(type==="regua"||type==="duto")return null;
+  var e=_createElement(type,lat,lng,name);
+  if(!e)return null;
+  if(e.status==null)e.status="projeto";
+  e.history=e.history||[{ts:Date.now(),text:"Elemento criado no mapa"}];
+  save();
+  return e;
 };
 /* ---- bases de mapa: Mapa / Mapa escuro / Satélite / Híbrido ---- */
 var hybridLabels=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,maxNativeZoom:17,attribution:"Tiles &copy; Esri"});
@@ -2006,16 +2068,20 @@ function undoDrawPoint(){
   if(tool==="regua"){rulerPts.pop();drawRuler();return}
   if(tool==="duto"){ductPts.pop();drawDuct();return}
 }
+function openNewDutoModal(pts,suggestedName){
+  openModal("Novo duto",'<div class="f"><label>Nome do duto</label><input id="m_name" value="'+esc(suggestedName||nextName("duto"))+'"></div><p class="note">Trajeto subterrâneo · Comprimento: <b>'+fmtM(cableLen(pts))+"</b></p>",function(){
+    var nm=val("m_name")||"Duto";
+    if(elementNameTaken(nm)){openNewDutoModal(pts,elementDupWarn(nm));return}
+    var e={id:uid(),projectId:S.active,type:"duto",name:nm,lat:pts[0][0],lng:pts[0][1],points:pts,online:true,obs:"",status:"projeto",history:[{ts:Date.now(),text:"Duto desenhado no mapa"}]};
+    S.elements.push(e);save();renderAll();toast("Duto criado: "+e.name);
+  });
+}
 var _finishOrig=finishDraw;
 finishDraw=function(){
   if(tool==="regua"){toast("Distância medida: "+fmtM(cableLen(rulerPts)));setTool("select");return}
   if(tool==="duto"){
     if(ductPts.length<2){toast("Marque pelo menos 2 pontos para o duto.");return}
-    var pts=ductPts.slice();
-    openModal("Novo duto",'<div class="f"><label>Nome do duto</label><input id="m_name" value="DUTO-'+String(els().filter(function(e){return e.type==="duto"}).length+1).padStart(2,"0")+'"></div><p class="note">Trajeto subterrâneo · Comprimento: <b>'+fmtM(cableLen(pts))+"</b></p>",function(){
-      var e={id:uid(),projectId:S.active,type:"duto",name:val("m_name")||"Duto",lat:pts[0][0],lng:pts[0][1],points:pts,online:true,obs:"",status:"projeto",history:[{ts:Date.now(),text:"Duto desenhado no mapa"}]};
-      S.elements.push(e);save();renderAll();toast("Duto criado: "+e.name);
-    });
+    openNewDutoModal(ductPts.slice());
     setTool("select");return;
   }
   if(tool==="area"){
@@ -2258,7 +2324,8 @@ function propsModal(e){
   document.getElementById("pp_copy").addEventListener("click",function(){copyText(e.lat.toFixed(6)+", "+e.lng.toFixed(6),"Coordenadas copiadas!")});
   document.getElementById("pp_fusions").addEventListener("click",function(){openBoxEditor(e)});
   document.getElementById("pp_save").addEventListener("click",function(){
-    e.name=val("pp_name")||e.name;e.type=val("pp_model");e.status=val("pp_status");e.color=val("pp_color");e.poleId=val("pp_pole");e.folderId=val("pp_folder");
+    var nm=val("pp_name")||e.name;if(elementNameTaken(nm,e.id)){document.getElementById("pp_name").value=elementDupWarn(nm);return}
+    e.name=nm;e.type=val("pp_model");e.status=val("pp_status");e.color=val("pp_color");e.poleId=val("pp_pole");e.folderId=val("pp_folder");
     hist(e,"Propriedades atualizadas");save();renderAll();closePanel();toast("Propriedades salvas: "+e.name);
     if(document.getElementById("boxEditor").classList.contains("open"))edSyncHeader();
   });
@@ -3169,6 +3236,14 @@ function lightFiberLitAt(fmap,cableId,fiber,boxId,ignoreFn){
       if(tp>prevBefore(ep)&&tp<=nextAtOrAfter(ep))return {lit:true,blockedBy:null};
     }else{
       if(ep<=tp&&tp<=nextAfter(ep))return {lit:true,blockedBy:null};
+      /* Entrada além do último corte: o cabo foi desenhado "de trás
+         para frente" (a luz entra na ponta distante do traço e flui
+         para a caixa anterior — caso real: CABO-66 fibra 3 entra na
+         CTO-46 C, a 216,8 m do traço, e alimenta a CEO-08, a 0 m).
+         Sem consumidor depois da entrada, a luz só pode ir para o
+         lado do consumidor anterior: acende o trecho entre o corte
+         anterior e a entrada. Com consumidor depois, nada muda. */
+      if(nextAfter(ep)===Infinity&&tp>=prevBefore(ep)&&tp<=ep)return {lit:true,blockedBy:null};
     }
   }
   /* Escura: a luz parou no primeiro consumidor depois da entrada mais
@@ -3180,6 +3255,16 @@ function lightFiberLitAt(fmap,cableId,fiber,boxId,ignoreFn){
   if(up!=null){
     var after=cons.filter(function(c2){return c2.pos>up}).sort(function(a,b){return a.pos-b.pos});
     if(after.length)blocker=after[0].box||null;
+  }else{
+    /* Sem entrada a montante: a luz pode vir do outro lado (entrada
+       além desta caixa, num cabo desenhado ao contrário) — o corte
+       entre esta caixa e essa entrada é o bloqueador. */
+    var down=null;
+    entries.forEach(function(e2){var ep=p(e2.boxId);if(ep>=tp&&(down==null||ep<down))down=ep});
+    if(down!=null){
+      var between=cons.filter(function(c2){return c2.pos>=tp&&c2.pos<=down}).sort(function(a,b){return a.pos-b.pos});
+      if(between.length)blocker=between[0].box||null;
+    }
   }
   return {lit:false,blockedBy:blocker};
 }
@@ -3301,11 +3386,22 @@ function edVFLExtraEntries(){
    "ambos" os dois sentidos. Retorna mapa chave -> {power,loss,fus,
    split,prev,edge}; prev forma a árvore do caminho (para o ramal). */
 function propagateLight(adj,origin,srcPw,dir){
+  /* Proteção contra ciclos: Dijkstra com pesos >= 0 — o primeiro nó
+     retirado da fila já tem a menor perda possível, então ele é
+     finalizado e nunca é reprocessado (conjunto de visitados). Sem
+     isso, um laço no grafo (ex.: CEO-08 <-> CTO-46 pelo CABO-66)
+     faz o percurso revisitar os mesmos nós. O teto de iterações é
+     só uma rede de segurança; não muda nenhum dBm. */
   var best={};best[origin]={loss:0,fus:0,split:0,prev:null,edge:null};
   var open=[origin];
+  var settled={};
+  var guard=0;
   while(open.length){
+    if(++guard>20000)break;
     open.sort(function(a,b){return best[a].loss-best[b].loss});
     var cur=open.shift();
+    if(settled[cur])continue;
+    settled[cur]=1;
     (adj[cur]||[]).forEach(function(e){
       if(dir==="baixo"&&!e.down)return;
       if(dir==="cima"&&e.down)return;
@@ -3644,8 +3740,14 @@ function popLightClientHTML(e){
 }
 function popLightTreeHTML(r){
   var s="";
+  var seenTree={};
   function line(key,depth,branch){
     var p=r.ports[key];if(!p)return;
+    /* A árvore de prev do Dijkstra não tem ciclo, mas se os dados
+       vierem inconsistentes a recursão não pode estourar a pilha. */
+    if(seenTree[key])return;
+    seenTree[key]=1;
+    if(depth>100)return;
     var kids=r.children[key]||[];
     var note="";
     if(key.indexOf("c:")===0){
@@ -3869,7 +3971,7 @@ function edFusHint(){
   }
   if(edFusHintOff){el.innerHTML='<button class="fh-mini" id="fhMini" type="button">ⓘ Como ligar as fibras — ver instruções</button>';var _fm=document.getElementById("fhMini");if(_fm)_fm.addEventListener("click",function(){edFusHintOff=false;edFusHint()});return;}
   var noDrop=edClientsWithoutDrop();
-  var blkF=lightBlockedFibers(edE.id);
+  var blkF=[];try{blkF=lightBlockedFibers(edE.id)}catch(e){blkF=[]}
   el.innerHTML="Arraste uma fibra (bolinha colorida) até a entrada do splitter (ponto preto com “1”). Ou clique na fibra e depois na entrada. A saída de um splitter também liga numa fibra do cabo (drop para a próxima caixa <b>ou para o cliente</b>): arraste a saída até a fibra, ou clique na saída e depois na fibra. <b>Para EMENDAR o cabo</b>: arraste uma fibra até a fibra de outro cabo, ou clique numa fibra e depois na fibra do outro cabo — a luz atravessa a emenda com 0,02 dB. <b>Ctrl+clique</b> seleciona várias. Tecla <b>F</b> abre a ferramenta Fusão. Clique no <b>nome do splitter</b> para trocar a proporção dele (ou removê-lo) — a luz é recalculada na hora.<br>Arraste um splitter ou um cartão de cabo pelo corpo para mover — as fibras acompanham e a ligação não quebra. Botão <b>▦ Organizar</b> rearranja tudo sem mudar nenhuma ligação."+(blkF.length?("<br><b style='color:#b91c1c'>⚠ Sem sinal: "+blkF.map(function(b){return "fibra "+b.fiber+" ("+ABNT[(b.fiber-1)%12].toLowerCase()+") do "+esc(cableLabel(b.cable))+" consumida na "+esc(b.blockedBy.name)}).join("; ")+"</b> — a luz para na caixa anterior; as outras fibras continuam."):"")+(noDrop.length?("<br><b style='color:#b45309'>⚠ Sem cabo drop no mapa: "+esc(noDrop.join(", "))+" — lance um cabo desta CTO até o cliente para ligar a fibra.</b>"):"");
   if(edFusPosPrev){
     el.innerHTML+='<div class="row"><button class="btn small" id="fhUndoOrg" type="button">↩ Desfazer organização</button></div>';
@@ -3886,14 +3988,19 @@ function edRenderFus(){
   if(!edE)return;
   edFusPrune();
   var g=edFusLayout();
-  var vflTrace=(edVFL&&edVFL.src)?edVFLCompute():null;
+  /* O cálculo de luz nunca pode travar o editor: se ele falhar, o
+     diagrama renderiza sem os dBm (em vez de ficar em branco ou com o
+     diagrama da caixa anterior — bug da CEO-08, 2026-12-10). */
+  var vflTrace=null;
+  try{vflTrace=(edVFL&&edVFL.src)?edVFLCompute():null}catch(e){vflTrace=null}
   if(edVFL&&edVFL.src&&!vflTrace){edVFL.src=null;edVFL.inspect=null}
   /* Luz da OLT (mesmo grafo do VFL, fonte +5 dBm): o dBm em cada ponto da
      caixa, sem precisar ligar o VFL — entrada e cada saída de cada
      splitter, cada fibra e a ONU do cliente. O VFL (vermelho) tem
      prioridade quando está aceso; sem ele, a luz da OLT aparece em âmbar.
      Convenção: cabo 0,00 dB · conectores 0,00 dB (igual ao VFL). */
-  var lightRes=popLightCompute();
+  var lightRes=null;
+  try{lightRes=popLightCompute()}catch(e){lightRes=null}
   var lightGlobal=lightRes?lightRes.global:{};
   var w=g.contentW/edFusZoom,h=g.contentH/edFusZoom;
   edFusPan.x=Math.max(0,Math.min(edFusPan.x,Math.max(0,g.contentW-w)));edFusPan.y=Math.max(0,Math.min(edFusPan.y,Math.max(0,g.contentH-h)));
@@ -3934,12 +4041,12 @@ function edRenderFus(){
       var fSeg=null;
       if(fEntry){
         var fm=vflTrace?lightFiberMaps.vfl:lightFiberMaps.pop;
-        if(fm)fSeg=lightFiberLitAt(fm,c.id,d.n,edE.id);
+        if(fm){try{fSeg=lightFiberLitAt(fm,c.id,d.n,edE.id)}catch(e){fSeg=null}}
       }
       var fBlocked=fEntry&&fSeg&&!fSeg.lit;
       if(used)s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="12.5" fill="none" stroke="#17202b" stroke-opacity="0.5" stroke-width="2" pointer-events="none"/>';
       if(sel)s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#ff6a00" stroke-width="2.5" pointer-events="none"/>';
-      s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="9.5" fill="'+col+'" stroke="#fff" stroke-width="1.5" data-fiber="'+c.id+":"+d.n+'" style="cursor:pointer">'+(fBlocked?'<title>'+esc('Fibra '+d.n+' ('+ABNT[(d.n-1)%12].toLowerCase()+') consumida na '+fSeg.blockedBy.name+' — a luz para na caixa anterior')+'</title>':'')+'</circle>';
+      s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="9.5" fill="'+col+'" stroke="#fff" stroke-width="1.5" data-fiber="'+c.id+":"+d.n+'" style="cursor:pointer">'+(fBlocked?'<title>'+esc('Fibra '+d.n+' ('+ABNT[(d.n-1)%12].toLowerCase()+') '+(fSeg.blockedBy?('consumida na '+fSeg.blockedBy.name+' — a luz para na caixa anterior'):'sem luz por este lado'))+'</title>':'')+'</circle>';
       s+='<text x="'+d.x+'" y="'+(d.y+3.5)+'" font-size="10" font-weight="bold" text-anchor="middle" fill="'+edFusTextOn(col)+'" pointer-events="none">'+d.n+'</text>';
       var fLit=vflTrace?fEntry:null;
       if(fLit&&!fBlocked){s+='<circle cx="'+d.x+'" cy="'+d.y+'" r="13.5" fill="none" stroke="#e5484d" stroke-width="2.5" pointer-events="none"/>';s+=edVFLPowerText(d.x-14,d.y+3.5,fLit.power,"end")}
@@ -4032,8 +4139,8 @@ function edRenderFus(){
   var edLight=null;
   Object.keys(lightGlobal).forEach(function(k){var b=popLightKeyBox(k);if(b&&b.id===edE.id){var g2=lightGlobal[k];if(!edLight||g2.power>edLight.power)edLight={power:g2.power,origin:g2.origin,key:k}}});
   document.getElementById("edLoss").textContent="Gerenciar fusões · Fusões: "+edFusCount()+(g.cables.length?" · "+g.cables.length+" cabo(s) ligado(s)":" · nenhum cabo ligado")+(edLight?(" · 💡 Luz: "+edFmtDbm(edLight.power)+" ("+edLight.origin.pop.name+" · "+edLight.origin.olt.name+" "+edLight.origin.portLabel+")"):" · 💡 Sem sinal");
-  edFusHint();
-  edVFLUpdateBar();
+  try{edFusHint()}catch(e){}
+  try{edVFLUpdateBar()}catch(e){}
   bindFusSvg();
 }
 /* Alvo de soltura da fibra: o ponto preto de entrada (raio 45) ou
@@ -4388,8 +4495,10 @@ function edSplitterRemoveAsk(node){
   });
 }
 function edSaveDraft(exitAfter){
-  if(!edE)return;
-  edE.name=val("edName")||edE.name;
+  if(!edE)return false;
+  var nm=val("edName")||edE.name;
+  if(elementNameTaken(nm,edE.id)){document.getElementById("edName").value=elementDupWarn(nm);return false}
+  edE.name=nm;
   edE.status=document.getElementById("edStatus").value;
   edSyncBoxSplitterFromNodes();
   edFusSyncList();
@@ -4398,6 +4507,7 @@ function edSaveDraft(exitAfter){
   edSnapshot=JSON.stringify({diagram:edE.diagram,splices:edE.splices||[],fusPos:edE.fusPos||{},name:edE.name,status:edE.status,splitter:edE.splitter});
   toast("Caixa salva: "+edE.name);
   if(exitAfter)closeBoxEditor(true);
+  return true;
 }
 function edSyncHeader(){
   if(!edE)return;
@@ -4435,7 +4545,7 @@ document.getElementById("edApply").addEventListener("click",function(){edSaveDra
 document.getElementById("edSaveExit").addEventListener("click",function(){edSaveDraft(true)});
 document.getElementById("edRename").addEventListener("click",function(){var i=document.getElementById("edName");i.focus();i.select()});
 document.getElementById("edStatus").addEventListener("change",function(){if(edE)toast("Status: "+this.options[this.selectedIndex].text+" (aplique para salvar)")});
-document.getElementById("edCollapse").addEventListener("click",function(){if(!edE)return;var e=edE;edSaveDraft(false);closeBoxEditor(true);openCTO(e,"dados")});
+document.getElementById("edCollapse").addEventListener("click",function(){if(!edE)return;var e=edE;if(edSaveDraft(false)===false)return;closeBoxEditor(true);openCTO(e,"dados")});
 document.getElementById("edFotos").addEventListener("click",function(){if(edE)photosModal(edE)});
 document.getElementById("edQR").addEventListener("click",function(){if(edE)qrModal(edE)});
 document.getElementById("edPorts").addEventListener("click",function(){if(edE)portsModal(edE)});
@@ -5145,10 +5255,13 @@ function openPopEditor(e){
   popRender();
 }
 function popSaveData(){
-  if(!popE)return;
-  popE.name=val("popName")||popE.name;
+  if(!popE)return false;
+  var nm=val("popName")||popE.name;
+  if(elementNameTaken(nm,popE.id)){document.getElementById("popName").value=elementDupWarn(nm);return false}
+  popE.name=nm;
   hist(popE,"POP salvo ("+popE.popData.equips.length+" equipamentos · "+popE.popData.patches.length+" conexões)");
   save();renderAll();popSnapshot=JSON.stringify(popE.popData);
+  return true;
 }
 function closePopEditor(){
   document.getElementById("popEditor").classList.remove("open");
@@ -5166,7 +5279,7 @@ function popTryClose(){
     try{popE.popData=JSON.parse(popSnapshot)}catch(err){}
     closePopModal();closePopEditor();toast("Alterações descartadas.");
   });
-  document.getElementById("ucSave").addEventListener("click",function(){popSaveData();var nm=popE?popE.name:"";closePopModal();closePopEditor();toast("POP salvo: "+nm)});
+  document.getElementById("ucSave").addEventListener("click",function(){if(popSaveData()===false)return;var nm=popE?popE.name:"";closePopModal();closePopEditor();toast("POP salvo: "+nm)});
 }
 document.querySelectorAll("[data-poptab]").forEach(function(b){b.addEventListener("click",function(){popTab=b.dataset.poptab;popSelPort=null;popDetail=null;popRender()})});
 document.getElementById("popFilter").addEventListener("change",function(){popFilter=this.value;popRender()});
@@ -5183,7 +5296,7 @@ document.getElementById("popWinToggle").addEventListener("click",function(){
   ed.classList.toggle("restored");
   this.title=ed.classList.contains("restored")?"Maximizar":"Restaurar";
 });
-document.getElementById("popSave").addEventListener("click",function(){if(!popE)return;popSaveData();popRender();toast("POP salvo: "+popE.name)});
+document.getElementById("popSave").addEventListener("click",function(){if(!popE)return;if(popSaveData()===false)return;popRender();toast("POP salvo: "+popE.name)});
 document.getElementById("popZoomIn").addEventListener("click",function(){popZoom=Math.min(1.6,Math.round((popZoom+0.1)*10)/10);popRender()});
 document.getElementById("popZoomOut").addEventListener("click",function(){popZoom=Math.max(0.5,Math.round((popZoom-0.1)*10)/10);popRender()});
 document.getElementById("popFotos").addEventListener("click",function(){if(popE)photosModal(popE)});
@@ -5536,7 +5649,8 @@ function openPostePanel(e,tab){
   document.querySelectorAll("[data-ptab]").forEach(function(b){b.addEventListener("click",function(){openPostePanel(e,b.dataset.ptab)})});
   if(posteTab==="dados"){
     document.getElementById("p_apply").addEventListener("click",function(){
-      e.name=val("p_name")||e.name;e.approval=val("p_aprov");e.online=val("p_online")==="1";e.situacao=val("p_sit");e.code=val("p_code");e.side=val("p_side");e.refAddress=val("p_refaddr");
+      var nm=val("p_name")||e.name;if(elementNameTaken(nm,e.id)){document.getElementById("p_name").value=elementDupWarn(nm);return}
+      e.name=nm;e.approval=val("p_aprov");e.online=val("p_online")==="1";e.situacao=val("p_sit");e.code=val("p_code");e.side=val("p_side");e.refAddress=val("p_refaddr");
       e.height=val("p_height");e.formato=val("p_formato");e.esforco=val("p_esforco");e.material=val("p_mat");e.span=val("p_span");e.lastCheck=val("p_vist");e.obs=val("p_obs");
       hist(e,"Dados do poste atualizados");save();renderAll();openPostePanel(e,"dados");toast("Poste atualizado: "+e.name);
     });
@@ -6162,12 +6276,7 @@ applyOrg();
     <button class="btn small" id="au_link_new" type="button" style="display:block;margin:10px auto 0">📲 Estou em outro aparelho — baixar meus dados da nuvem</button>
     <div id="au_cloud_link" style="display:none;margin-top:14px;border:1px solid #bfd9f2;background:#f2f8ff;border-radius:12px;padding:12px">
       <b style="font-size:13.5px">Baixar meus dados da nuvem</b>
-      <p class="note" style="margin:6px 0">No outro aparelho (computador ou celular onde você já usa o sistema), copie o token em <b>Configurações → Nuvem (GitHub)</b> e cole aqui <b>uma só vez</b>. O aplicativo baixa a sua conta e todos os dados (projetos, POPs, CTOs, cabos, clientes e fusões) e já entra direto. Depois disso, este aparelho fica vinculado: nas próximas vezes você entra só com e-mail e senha.</p>
-      <p class="note" style="margin:6px 0">O token é só a chave da nuvem — <b>não é a sua senha de entrada</b>. Ele fica guardado somente neste aparelho e nunca vai para o código do aplicativo nem para dentro dos dados.</p>
-      <div id="au_cloud_token_row">
-        <div class="f"><label>Token do GitHub (cole aqui)</label><div class="cl-tokenrow"><input id="au_cloud_token" type="password" autocomplete="off" placeholder="github_pat_..."><button class="btn small" id="au_cloud_show" type="button">Mostrar</button></div></div>
-      </div>
-      <p class="note" id="au_cloud_token_ok" style="display:none;margin:6px 0">A nuvem já está configurada neste aparelho — não precisa colar o token de novo.</p>
+      <p class="note" style="margin:6px 0">A nuvem agora é o Firebase: não precisa de token. Digite o <b>e-mail e a senha da sua conta</b> nos campos acima e toque em “Baixar dados e entrar”. O aplicativo baixa a sua conta e todos os dados (projetos, POPs, CTOs, cabos, clientes e fusões) e já entra direto. Depois disso, este aparelho fica vinculado: nas próximas vezes você entra só com e-mail e senha.</p>
       <p class="note" id="au_cloud_msg" style="text-align:center;min-height:18px"></p>
       <div class="actions" style="justify-content:center"><button class="btn primary" id="au_cloud_go" type="button">Baixar dados e entrar</button><button class="btn small" id="au_cloud_cancel" type="button">Cancelar</button></div>
     </div>
@@ -6183,7 +6292,7 @@ applyOrg();
    <button class="btn primary block" id="au_create" type="button">Criar conta e entrar</button>
    <p class="note" id="au_keep" style="text-align:center"></p>
   </div>
-  <p class="note" style="text-align:center;margin:12px 0 0">A nuvem (GitHub) também pode ser configurada depois, dentro do sistema, em <b>Configurações → Nuvem (GitHub)</b>. Sem nuvem, os dados ficam só neste aparelho. Em outro aparelho, toque em “Baixar meus dados da nuvem” acima e cole o token uma vez.</p>
+  <p class="note" style="text-align:center;margin:12px 0 0">A nuvem (Firebase) funciona com o seu login: entre com o mesmo e-mail e senha em qualquer aparelho e os dados acompanham você. Sem nuvem, os dados ficam só neste aparelho.</p>
   <p class="note" style="text-align:center;margin:6px 0 0">Sua senha é guardada como código (hash SHA-256), nunca em texto claro.</p>
   <p class="note" style="text-align:center;margin:6px 0 0">Atenção: esta conta é só deste site. Ela é diferente da conta do outro aplicativo (o Space Roma Telecom FTTH) — se você criou a conta lá, crie aqui também, com o mesmo e-mail e senha se quiser.</p>
  </div>
@@ -6194,10 +6303,11 @@ applyOrg();
 /* ============ CONTAS E LOGIN ============
    A conta é do próprio sistema (nome + e-mail + senha). A senha NUNCA é
    guardada em texto claro: só o hash SHA-256 (e-mail + senha) vai para os
-   dados — e os dados sincronizam na nuvem (GitHub) como antes. A sessão
-   (quem está logado neste aparelho) fica só neste aparelho, numa chave
-   separada do localStorage, e não vai para a nuvem. O token do GitHub NÃO
-   é o login: ele continua existindo só em Configurações → Nuvem (GitHub).
+   dados — e os dados sincronizam na nuvem (Firebase). A sessão (quem está
+   logado neste aparelho) fica só neste aparelho, numa chave separada do
+   localStorage, e não vai para a nuvem. A mesma senha digitada no login
+   também cria/entra na conta do Firebase Auth (a senha local não fica
+   guardada em texto, só o hash — por isso a senha digitada é usada).
    Criar a conta preserva os projetos e dados já existentes neste aparelho. */
 var SESSION_KEY="roma_ftth_session_v1";
 function sha256hexAscii(ascii){
@@ -6257,7 +6367,7 @@ function refreshAuthUI(){
   var c=document.getElementById("au_local_count");
   if(c){var a=authAccounts();c.textContent=a.length?("Contas neste aparelho: "+a.length+" \u2014 "+a.map(function(x){return x.email}).join(", ")):"Nenhuma conta neste aparelho ainda."}
   var cs=document.getElementById("au_cloud_status");
-  if(cs){var hasT=!!(window.ftthHasCloudToken&&window.ftthHasCloudToken());cs.textContent=hasT?"Nuvem configurada \u2014 a conta e os dados criados aqui chegam ao outro aparelho.":"Conta salva s\u00f3 neste aparelho. Para usar a mesma conta em outro aparelho, toque em \u201cBaixar meus dados da nuvem\u201d abaixo e cole o token uma vez."}
+  if(cs){var em=(window.ftthCloudAuthEmail&&window.ftthCloudAuthEmail())||"";cs.textContent=em?("Nuvem conectada como "+em+" \u2014 a conta e os dados criados aqui chegam ao outro aparelho."):"Conta salva s\u00f3 neste aparelho. Entre com e-mail e senha para ativar a nuvem do Firebase."}
   var dl=document.getElementById("au_download");
   if(dl)dl.style.display=(window.ftthHasCloudToken&&window.ftthHasCloudToken())?"block":"none";
 }
@@ -6281,6 +6391,10 @@ function authCreate(name,email,pass){
   /* Envio imediato: não esperar o debounce de 2,5s nem uma próxima edição.
      Se a nuvem ainda estiver baixando, o envio fica marcado e sai assim que ela ficar pronta. */
   if(window.ftthCloudPushNow)window.ftthCloudPushNow();
+  /* Cria a conta também no Firebase Auth (mesmo e-mail/senha), para a
+     conta valer em qualquer aparelho. Se falhar (ex.: sem internet), a
+     conta local continua e a criação é tentada de novo no próximo login. */
+  if(window.fbEnsureAuth)window.fbEnsureAuth(email,pass).catch(function(){});
   if(window.refreshAuthUI)window.refreshAuthUI();
   return {ok:true,acc:acc};
 }
@@ -6319,13 +6433,14 @@ function showLogin(){
   renderAuthBox();
   if(window.refreshAuthUI)window.refreshAuthUI();
   var nf0=document.getElementById("au_notfound");if(nf0)nf0.style.display="none";
-  /* Se houver token, as contas da nuvem podem incluir uma conta criada no
-     outro aparelho: baixa e junta antes de o usuário tentar entrar. */
+  /* Se já houver sessão do Firebase neste aparelho, as contas da nuvem
+     podem incluir uma conta criada no outro aparelho: baixa e junta
+     antes de o usuário tentar entrar. */
   if(window.ftthCloudDownload)window.ftthCloudDownload().then(function(){if(window.refreshAuthUI)window.refreshAuthUI();if(authLoggedIn())hideLogin()}).catch(function(){});
   w.style.display="block";
 }
 function hideLogin(){var w=document.getElementById("welcome");if(w)w.style.display="none";renderAuthBox()}
-function authLogout(){authClearSession();showLogin();toast("Você saiu. Entre novamente para usar o sistema.")}
+function authLogout(){authClearSession();try{if(window.firebase&&firebase.auth&&firebase.auth().currentUser)firebase.auth().signOut()}catch(e){}showLogin();toast("Você saiu. Entre novamente para usar o sistema.")}
 window.authAfterCloud=function(){
   if(window.refreshAuthUI)window.refreshAuthUI();
   if(authLoggedIn())hideLogin();
@@ -6349,44 +6464,52 @@ function authBind(){
     authClearError("au_li_msg");authClearError("au_cloud_msg");
     var nfOk=document.getElementById("au_notfound");if(nfOk)nfOk.style.display="none";
     var cl=document.getElementById("au_cloud_link");if(cl)cl.style.display="none";
-    var tok=document.getElementById("au_cloud_token");if(tok)tok.value="";
     hideLogin();
     toast(fromCloud?"Bem-vindo(a), "+r.acc.name+"! Seus dados foram baixados da nuvem e este aparelho ficou vinculado.":"Bem-vindo(a), "+r.acc.name+"!");
+    /* Ponte para a nuvem: entra (ou cria, no primeiro login) no Firebase
+       Auth com a mesma senha digitada. Sem ela a nuvem fica só local. */
+    if(window.fbEnsureAuth){
+      window.fbEnsureAuth(em,pw).then(function(){
+        if(window.ftthCloudActivate)window.ftthCloudActivate(true);
+        if(window.refreshAuthUI)window.refreshAuthUI();
+      }).catch(function(err){
+        toast("Entrou neste aparelho, mas a nuvem não conectou: "+(window.fbErrorMessage?window.fbErrorMessage(err):((err&&err.message)||"erro no Firebase"))+" Os dados ficam salvos só aqui por enquanto.");
+      });
+    }
     return true;
   }
-  /* Antes de validar o login, baixa da nuvem a conta E todos os dados
-     (projetos, POPs, CTOs, cabos, clientes, fusões), quando há token salvo.
-     `strict` (fluxo "Baixar meus dados da nuvem"): se o download falhar,
-     mostra o erro do download em vez de tentar o login local — num aparelho
+  /* Antes de validar o login, conecta à nuvem (Firebase Auth) e baixa a
+     conta E todos os dados (projetos, POPs, CTOs, cabos, clientes,
+     fusões). `strict` (fluxo "Baixar meus dados da nuvem"): se a conexão
+     falhar, mostra o erro em vez de tentar o login local — num aparelho
      novo a conta nem existe localmente, e "conta não encontrada" confundiria.
-     Sem `strict` (botão Entrar normal): se o download falhar, tenta o login
+     Sem `strict` (botão Entrar normal): se a nuvem falhar, tenta o login
      local mesmo assim, como antes. */
   function loginAfterCloud(em,pw,opt){
     opt=opt||{};
     var mid=opt.msgId||"au_li_msg";
     var m=document.getElementById(mid);
-    if(window.ftthHasCloudToken&&window.ftthHasCloudToken()&&window.ftthCloudDownloadAll){
-      if(m){m.textContent=opt.waiting||"Baixando seus dados da nuvem\u2026";m.classList.remove("auth-err")}
-      window.ftthCloudDownloadAll().then(function(res){
-        if(window.refreshAuthUI)window.refreshAuthUI();
-        if(res&&res.added)toast(res.added+" conta(s) baixada(s) da nuvem.");
+    if(window.fbAvailable&&window.fbAvailable()&&window.fbEnsureAuth){
+      if(m){m.textContent=opt.waiting||"Conectando à nuvem…";m.classList.remove("auth-err")}
+      window.fbEnsureAuth(em,pw).then(function(){
+        if(window.ftthCloudDownloadAll){
+          return window.ftthCloudDownloadAll().then(function(res){
+            if(window.refreshAuthUI)window.refreshAuthUI();
+            if(res&&res.added)toast(res.added+" conta(s) baixada(s) da nuvem.");
+            if(m)m.textContent="";
+            doLogin(em,pw,!!(res&&(res.appliedData||res.added)),mid);
+          });
+        }
         if(m)m.textContent="";
-        doLogin(em,pw,!!(res&&(res.appliedData||res.added)),mid);
+        doLogin(em,pw,false,mid);
       }).catch(function(err){
         if(m)m.textContent="";
-        var msg=(err&&err.message)||"Não foi possível baixar da nuvem.";
-        if(/401/.test(msg)){
-          msg="Token inválido ou expirado. Copie o token de novo no outro aparelho, em Configurações → Nuvem (GitHub), e cole aqui.";
-          /* Token errado não serve para nada: apaga o que foi colado para o
-             usuário poder colar de novo, em vez de travar no mesmo erro. */
-          if(opt.strict&&window.ftthCloudClearToken){window.ftthCloudClearToken();if(window.refreshAuthUI)window.refreshAuthUI();var bx=document.getElementById("au_cloud_link");if(bx&&bx.style.display!=="none")showCloudLink();}
-        }
-        else if(/404/.test(msg))msg="Nenhum dado encontrado na nuvem. Confira se o token é do repositório roma-telecom-dados e se o outro aparelho já sincronizou pelo menos uma vez.";
+        var msg=(window.fbErrorMessage?window.fbErrorMessage(err):((err&&err.message)||"Não foi possível conectar à nuvem."));
         if(opt.strict)authShowError(mid,msg);
         else doLogin(em,pw,false,mid);
       });
     }else if(opt.strict){
-      authShowError(mid,"Nuvem não configurada neste aparelho. Cole o token do GitHub para baixar os seus dados.");
+      authShowError(mid,"A nuvem (Firebase) não carregou neste aparelho. Verifique a internet e recarregue a página.");
     }else doLogin(em,pw,false,mid);
   }
   var bL=document.getElementById("au_login");
@@ -6403,50 +6526,34 @@ function authBind(){
     var r=authCreate(nm,em,p1);
     if(!r.ok){authShowError("au_up_msg",r.msg);return}
     authClearError("au_up_msg");
-    hideLogin();toast((window.ftthHasCloudToken&&window.ftthHasCloudToken())?"Conta criada e enviada para a nuvem. Bem-vindo(a), "+r.acc.name+"!":"Conta criada só neste aparelho. Bem-vindo(a), "+r.acc.name+"! Configure a nuvem em Configurações → Nuvem para usar no celular.");
+    hideLogin();toast("Conta criada. Bem-vindo(a), "+r.acc.name+"!");
   });
-  /* "Baixar meus dados da nuvem": abre o quadro onde o usuário cola o token
-     uma vez (o campo do token só aparece quando este aparelho ainda não tem
-     token salvo). O download traz conta + todos os dados e já entra direto. */
+  /* "Baixar meus dados da nuvem": abre o quadro que explica o download
+     (não há mais token: basta o e-mail e a senha nos campos acima). O
+     download traz conta + todos os dados e já entra direto. */
   function showCloudLink(){
     var box=document.getElementById("au_cloud_link");if(!box)return;
-    var hasT=!!(window.ftthHasCloudToken&&window.ftthHasCloudToken());
-    var row=document.getElementById("au_cloud_token_row");
-    var ok=document.getElementById("au_cloud_token_ok");
-    if(row)row.style.display=hasT?"none":"block";
-    if(ok)ok.style.display=hasT?"block":"none";
     var m=document.getElementById("au_cloud_msg");if(m){m.textContent="";m.classList.remove("auth-err")}
     var nf=document.getElementById("au_notfound");if(nf)nf.style.display="none";
     box.style.display="block";
-    if(!hasT){var t=document.getElementById("au_cloud_token");if(t)t.focus()}
+    var em=document.getElementById("au_li_email");if(em)em.focus();
   }
   function hideCloudLink(){var box=document.getElementById("au_cloud_link");if(box)box.style.display="none"}
   var bLink=document.getElementById("au_link_new");if(bLink)bLink.addEventListener("click",showCloudLink);
   var bCancel=document.getElementById("au_cloud_cancel");if(bCancel)bCancel.addEventListener("click",hideCloudLink);
-  var bShow=document.getElementById("au_cloud_show");
-  if(bShow)bShow.addEventListener("click",function(){
-    var t=document.getElementById("au_cloud_token");if(!t)return;
-    var pw=t.type==="password";t.type=pw?"text":"password";bShow.textContent=pw?"Ocultar":"Mostrar";
-  });
   var bGo=document.getElementById("au_cloud_go");
   if(bGo)bGo.addEventListener("click",function(){
     var em=val("au_li_email"),pw=document.getElementById("au_li_pass").value;
     if(!em||!pw){authShowError("au_cloud_msg","Digite o e-mail e a senha da sua conta nos campos acima, antes de baixar.");return}
-    if(!(window.ftthHasCloudToken&&window.ftthHasCloudToken())){
-      var tok=val("au_cloud_token");
-      if(!tok){authShowError("au_cloud_msg","Cole o token do GitHub. Ele está no outro aparelho, em Configurações → Nuvem (GitHub) — toque em “Copiar” ao lado do token.");return}
-      if(!window.ftthCloudSetToken||!window.ftthCloudSetToken(tok)){authShowError("au_cloud_msg","Não foi possível guardar o token neste aparelho. Tente de novo.");return}
-      if(window.refreshAuthUI)window.refreshAuthUI();
-    }
-    loginAfterCloud(em,pw,{strict:true,msgId:"au_cloud_msg",waiting:"Baixando sua conta e todos os dados da nuvem\u2026"});
+    loginAfterCloud(em,pw,{strict:true,msgId:"au_cloud_msg",waiting:"Baixando sua conta e todos os dados da nuvem…"});
   });
   function dlAccounts(){
-    /* Botão "Baixar dados da nuvem" (só aparece com token salvo): baixa
-       conta + dados e, se o e-mail e a senha já estiverem digitados, entra
-       direto; senão, só baixa e avisa para digitar e entrar. */
+    /* Botão "Baixar dados da nuvem" (só aparece com a nuvem conectada):
+       baixa conta + dados e, se o e-mail e a senha já estiverem
+       digitados, entra direto; senão, só baixa e avisa para digitar e entrar. */
     var em=val("au_li_email"),pw=document.getElementById("au_li_pass").value;
     if(em&&pw){loginAfterCloud(em,pw,{strict:true});return}
-    if(!window.ftthCloudDownloadAll){toast("Configure a nuvem primeiro em Configurações → Nuvem (GitHub).");return}
+    if(!window.ftthCloudDownloadAll){toast("A nuvem (Firebase) não carregou neste aparelho.");return}
     var m=document.getElementById("au_li_msg");if(m){m.textContent="Baixando seus dados da nuvem…";m.classList.remove("auth-err")}
     window.ftthCloudDownloadAll().then(function(res){
       if(window.refreshAuthUI)window.refreshAuthUI();
@@ -6461,93 +6568,147 @@ function authBind(){
   var ch=document.getElementById("au_create_here");if(ch)ch.addEventListener("click",function(){authSetTab("up");var nf=document.getElementById("au_notfound");if(nf)nf.style.display="none";var e2=document.getElementById("au_up_email"),e1=document.getElementById("au_li_email");if(e2&&e1)e2.value=e1.value});
   function enterTo(btnId,ids){ids.forEach(function(id){var el=document.getElementById(id);if(el)el.addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();var b=document.getElementById(btnId);if(b)b.click()}})})}
   enterTo("au_login",["au_li_email","au_li_pass"]);
-  enterTo("au_cloud_go",["au_cloud_token"]);
   enterTo("au_create",["au_up_name","au_up_email","au_up_pass","au_up_pass2"]);
   var lo=document.getElementById("authLogout");
   if(lo)lo.addEventListener("click",authLogout);
 }
 
-/* ============ NUVEM (GitHub) — sincronização dos dados no repositório privado ============ */
+/* ============ NUVEM (Firebase) — Realtime Database + Auth ============ */
+/* Migração 2026-12-10: a sincronização saiu do GitHub (Contents API, com
+   erro 409 quando dois aparelhos salvavam ao mesmo tempo) e passou para o
+   Firebase Realtime Database do projeto "Roma Telecom FTTH" (conta
+   dimyy101@gmail.com). O site continua no GitHub Pages; só os DADOS
+   mudaram de lugar. A firebaseConfig abaixo é a chave pública do app Web
+   — ela só identifica o projeto, não dá acesso: quem manda são as regras
+   do banco (só usuário autenticado; ver hidden_files/firebase-rules.json).
+   O estado inteiro (mesmo formato do backup JSON) fica num único caminho
+   do banco: /state. Sem internet o aplicativo continua funcionando com os
+   dados locais (localStorage) e sincroniza quando a conexão voltar.
+   Se o banco estiver VAZIO no primeiro carregamento, os dados locais NÃO
+   são apagados — o status fica "aguardando a migração" e os envios
+   automáticos ficam pausados até a migração (importar o backup JSON pelo
+   console do Firebase) ou até o usuário tocar em "Sincronizar agora",
+   que envia os dados deste aparelho para a nuvem vazia. */
 (function(){
 "use strict";
 var CLOUD_KEY="roma_ftth_cloud_v1";
-var DEF={token:"",repo:"adimison/roma-telecom-dados",branch:"main",file:"dados.json",lastSync:"",welcomed:false};
+var FB_PATH="state";
+var FIREBASE_CONFIG={apiKey:"AIzaSyDIYpfAJk13QelYD311U_MF_Pu8ulCQXNQ",authDomain:"roma-telecom-ftth.firebaseapp.com",databaseURL:"https://roma-telecom-ftth-default-rtdb.firebaseio.com",projectId:"roma-telecom-ftth",storageBucket:"roma-telecom-ftth.firebasestorage.app",messagingSenderId:"748393243634",appId:"1:748393243634:web:26d79375ad88268351816b"};
+var DEF={lastSync:"",welcomed:false,fbUid:""};
 var CFG;
 try{CFG=Object.assign({},DEF,JSON.parse(localStorage.getItem(CLOUD_KEY))||{})}catch(e){CFG=Object.assign({},DEF)}
-var cloudSha=null,cloudReady=false,cloudHold=false,cloudSyncing=false,cloudDirty=false,cloudTimer=null;
+/* Valores antigos da era GitHub (token/repo/branch/file) podem existir no
+   localStorage, mas são ignorados: o token não é mais necessário. */
+var cloudReady=false,cloudHold=false,cloudSyncing=false,cloudDirty=false,cloudTimer=null;
 var cloudStatusKind="",cloudStatusMsg="";
+var fbApp=null,fbAuth=null,fbDb=null,fbStateRef=null,fbListenerOn=false,fbAuthed="";
+var fbLastSent="",fbFirstValue=true,fbDbEmpty=false;
 var _origSave=window.save;
 function cfgSave(){try{localStorage.setItem(CLOUD_KEY,JSON.stringify(CFG))}catch(e){}}
-function hasToken(){return !!(CFG.token&&String(CFG.token).trim())}
+function fbAvailable(){return typeof firebase!=="undefined"&&firebase&&firebase.apps&&typeof firebase.auth==="function"&&typeof firebase.database==="function"}
+function fbAuthedEmail(){return fbAuthed||(fbAuth&&fbAuth.currentUser?fbAuth.currentUser.email||"":"")}
+function hasToken(){return !!(fbAuthed||(fbAuth&&fbAuth.currentUser))}
 function fmtSync(iso){if(!iso)return "ainda não sincronizou neste aparelho";try{return new Date(iso).toLocaleString("pt-BR")}catch(e){return iso}}
-function b64encode(str){var bytes=new TextEncoder().encode(str);var bin="";var CH=0x8000;for(var i=0;i<bytes.length;i+=CH){bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH))}return btoa(bin)}
-function b64decode(b64){var bin=atob(String(b64||"").replace(/\s/g,""));var bytes=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return new TextDecoder().decode(bytes)}
-function filePathEnc(){return String(CFG.file||"dados.json").split("/").map(function(p){return encodeURIComponent(p)}).join("/")}
-function apiUrl(){return "https://api.github.com/repos/"+String(CFG.repo||"").trim()+"/contents/"+filePathEnc()}
-function ghHeaders(asJson){var h={"Authorization":"Bearer "+String(CFG.token||"").trim(),"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};if(asJson)h["Content-Type"]="application/json";return h}
-function ghError(status){
-  if(status===401)return "Token inválido ou expirado (401). Gere um token novo no GitHub e cole nas Configurações.";
-  if(status===403)return "O GitHub recusou o acesso (403). Confira se o token tem permissão Contents: Read and write no repositório roma-telecom-dados.";
-  if(status===404)return "Repositório ou arquivo não encontrado (404). Confira o nome do repositório nas Configurações.";
-  if(status===409||status===422)return "Conflito ao gravar no GitHub ("+status+"). Tente sincronizar de novo.";
-  return "Erro do GitHub ("+status+"). Tente de novo em instantes.";
+/* Stringify com chaves ordenadas: compara o dado local com o que volta do
+   banco sem depender da ordem das chaves (o RTDB devolve os filhos
+   ordenados). Serve para ignorar o eco da nossa própria gravação. */
+function stableStringify(v){
+  if(v===null||typeof v!=="object")return JSON.stringify(v);
+  if(Array.isArray(v))return "["+v.map(stableStringify).join(",")+"]";
+  var ks=Object.keys(v).sort();
+  return "{"+ks.map(function(k){return JSON.stringify(k)+":"+stableStringify(v[k])}).join(",")+"}";
+}
+function fbErrorMessage(err){
+  var code=(err&&err.code)||"";
+  if(code==="auth/user-not-found")return "Conta não encontrada no Firebase. Crie a conta neste aparelho (aba “Criar conta”) ou confira o e-mail.";
+  if(code==="auth/wrong-password"||code==="auth/invalid-credential")return "E-mail ou senha incorretos no Firebase. Se a conta existe na nuvem com outra senha, redefina a senha no console do Firebase.";
+  if(code==="auth/invalid-email")return "E-mail inválido.";
+  if(code==="auth/weak-password")return "A senha da nuvem precisa ter pelo menos 6 caracteres. Use uma senha com 6 ou mais caracteres.";
+  if(code==="auth/email-already-in-use")return "Já existe uma conta com este e-mail no Firebase (com outra senha). Entre com a senha da nuvem ou redefina-a no console do Firebase.";
+  if(code==="auth/operation-not-allowed")return "O login por e-mail/senha não está ativado no Firebase — ative em Authentication → Sign-in method no console.";
+  if(code==="auth/network-request-failed")return "Sem conexão com o Firebase agora. Verifique a internet e tente de novo.";
+  if(code==="auth/too-many-requests")return "Muitas tentativas. Aguarde alguns minutos e tente de novo.";
+  if(code==="PERMISSION_DENIED"||/permission[_ -]denied/i.test((err&&err.message)||""))return "O Firebase recusou o acesso (PERMISSION_DENIED). As regras do banco precisam permitir leitura e escrita para usuário autenticado — aplique o arquivo firebase-rules.json no console (ver relatório da migração).";
+  return (err&&err.message)||"Falha no Firebase.";
 }
 function setStatus(kind,msg){
   cloudStatusKind=kind;cloudStatusMsg=msg;
   var pill=document.getElementById("cloudPill");
   if(pill){
-    if(!hasToken()){pill.style.display="none"}
-    else{
-      pill.style.display="flex";
-      pill.className=(kind==="ok"?"ok":kind==="error"?"error":(kind==="saving"||kind==="pending")?"saving":"");
-      var t=document.getElementById("cloudPillTxt");
-      if(t)t.textContent="Nuvem: "+(kind==="ok"?"Sincronizado":kind==="error"?"Erro ao salvar":kind==="saving"?"Salvando…":kind==="pending"?"Aguardando envio…":"Conectada");
-    }
+    pill.style.display="flex";
+    pill.className=(kind==="ok"?"ok":kind==="error"?"error":(kind==="saving"||kind==="pending")?"saving":"");
+    var t=document.getElementById("cloudPillTxt");
+    if(t)t.textContent="Nuvem: "+(kind==="ok"?"Sincronizado":kind==="error"?"Erro ao salvar":kind==="saving"?"Salvando…":kind==="pending"?"Aguardando envio…":"Conectada");
   }
   var st=document.getElementById("cl_status");
   if(st){st.className="cl-status"+(kind==="ok"?" ok":kind==="error"?" error":"");st.textContent=msg}
   var ls=document.getElementById("cl_last");
   if(ls)ls.textContent="Última sincronização: "+fmtSync(CFG.lastSync);
 }
-function ghGetFile(){
-  var url=apiUrl()+"?ref="+encodeURIComponent(CFG.branch||"main");
-  return fetch(url,{headers:ghHeaders(false)}).then(function(r){
-    if(r.status===404){cloudSha=null;return {missing:true,data:null}}
-    if(!r.ok)throw new Error(ghError(r.status));
-    return r.json().then(function(j){
-      cloudSha=j.sha||null;
-      var data=null;
-      try{data=JSON.parse(b64decode(j.content||""))}catch(e){throw new Error("O arquivo "+(CFG.file||"dados.json")+" na nuvem não pôde ser lido (JSON inválido). Os dados deste aparelho não foram alterados.")}
-      return {missing:false,data:data};
+/* Inicializa o SDK (carregado por CDN no <head>) e acompanha o login do
+   Firebase. A sessão do Firebase persiste no aparelho, então num aparelho
+   já usado o usuário volta autenticado sem digitar a senha. */
+function fbInit(){
+  if(!fbAvailable())return false;
+  try{
+    fbApp=(firebase.apps&&firebase.apps.length)?firebase.app():firebase.initializeApp(FIREBASE_CONFIG);
+    fbAuth=firebase.auth();
+    fbDb=firebase.database();
+    fbStateRef=fbDb.ref(FB_PATH);
+    fbAuth.onAuthStateChanged(function(user){
+      fbAuthed=user?(user.email||""):"";
+      if(user){try{CFG.fbUid=user.uid;cfgSave()}catch(e){}}
+      if(window.refreshAuthUI)window.refreshAuthUI();
+      if(user&&!fbListenerOn)cloudActivate(true);
+      else if(!user){cloudReady=false;setStatus("","Entre com e-mail e senha para ativar a nuvem.")}
+    });
+    return true;
+  }catch(e){return false}
+}
+/* Entra no Firebase com e-mail/senha; se o usuário ainda não existe no
+   Firebase, cria a conta (é o primeiro login depois da migração: a conta
+   local já existe, com a mesma senha — a senha local NÃO fica guardada em
+   texto, só o hash, então a senha digitada no login é usada aqui). */
+function fbEnsureAuth(email,pw){
+  email=authNormEmail(email);
+  return new Promise(function(resolve,reject){
+    if(!fbAvailable())return reject(new Error("O Firebase não carregou neste aparelho (sem internet ou SDK bloqueado). Os dados ficam salvos só aqui."));
+    if(!fbAuth)return reject(new Error("Firebase não inicializado."));
+    var cur=fbAuth.currentUser;
+    if(cur&&authNormEmail(cur.email)===email)return resolve(cur);
+    /* O onAuthStateChanged dispara DEPOIS de o sign-in resolver: sem
+       preencher fbAuthed aqui, o download logo após o login rejeitaria
+       ("Entre com e-mail e senha") e cairia no erro local. */
+    fbAuth.signInWithEmailAndPassword(email,pw).then(function(cred){var u=cred.user||fbAuth.currentUser;if(u)fbAuthed=u.email||"";resolve(u)}).catch(function(err){
+      if(err&&(err.code==="auth/user-not-found"||err.code==="auth/invalid-credential")){
+        fbAuth.createUserWithEmailAndPassword(email,pw).then(function(cred){var u2=cred.user||fbAuth.currentUser;if(u2)fbAuthed=u2.email||"";resolve(u2)}).catch(reject);
+      }else reject(err);
     });
   });
 }
-function ghRefreshSha(){return ghGetFile().then(function(){return true})}
-function ghPut(isRetry){
-  var body={message:"Roma Telecom FTTH — sincronização "+new Date().toISOString(),content:b64encode(JSON.stringify(S)),branch:CFG.branch||"main"};
-  if(cloudSha)body.sha=cloudSha;
-  return fetch(apiUrl(),{method:"PUT",headers:ghHeaders(true),body:JSON.stringify(body)}).then(function(r){
-    if((r.status===409||r.status===422)&&!isRetry){
-      /* SHA desatualizado: busca o SHA atual e tenta gravar de novo, sem perder dados */
-      return ghGetFile().then(function(){return ghPut(true)});
-    }
-    if(!r.ok)throw new Error(ghError(r.status));
-    return r.json().then(function(j){if(j&&j.content&&j.content.sha)cloudSha=j.content.sha});
+function fbGetState(){
+  if(!fbAvailable()||!fbStateRef)return Promise.reject(new Error("Firebase não disponível neste aparelho."));
+  return fbStateRef.get().then(function(snap){
+    if(!snap.exists())return {missing:true,data:null};
+    return {missing:false,data:snap.val()};
   });
 }
 function cloudPush(){
-  if(!hasToken()||!cloudReady||cloudHold)return;
+  if(!hasToken()||!cloudReady||cloudHold||fbDbEmpty)return;
   if(cloudSyncing){cloudDirty=true;return}
   cloudSyncing=true;cloudDirty=false;
   setStatus("saving","Salvando na nuvem…");
-  ghPut(false).then(function(){
+  var payload;
+  try{payload=JSON.parse(JSON.stringify(S))}catch(e){payload=S}
+  fbLastSent=stableStringify(payload);
+  return fbStateRef.set(payload).then(function(){
     cloudSyncing=false;
     CFG.lastSync=new Date().toISOString();cfgSave();
     setStatus("ok","Sincronizado");
     if(cloudDirty)cloudPush();
   }).catch(function(err){
     cloudSyncing=false;cloudDirty=true;
-    setStatus("error",((err&&err.message)||"Falha ao salvar na nuvem.")+" Os dados continuam salvos neste aparelho e o envio será tentado de novo.");
+    setStatus("error",fbErrorMessage(err)+" Os dados continuam salvos neste aparelho e o envio será tentado de novo.");
   });
 }
 function scheduleSync(){
@@ -6558,18 +6719,41 @@ function scheduleSync(){
   clearTimeout(cloudTimer);
   cloudTimer=setTimeout(cloudPush,2500);
 }
+/* Envio explícito para a nuvem vazia: o usuário escolheu enviar os dados
+   deste aparelho (em vez de importar o backup no console). Depois disso a
+   nuvem deixa de estar vazia e os envios automáticos voltam. */
+function fbSeedNow(){
+  if(!hasToken()||!fbStateRef)return;
+  if(cloudSyncing){cloudDirty=true;return}
+  cloudSyncing=true;cloudDirty=false;
+  setStatus("saving","Enviando os dados deste aparelho para a nuvem…");
+  var payload;
+  try{payload=JSON.parse(JSON.stringify(S))}catch(e){payload=S}
+  fbLastSent=stableStringify(payload);
+  fbStateRef.set(payload).then(function(){
+    cloudSyncing=false;fbDbEmpty=false;
+    CFG.lastSync=new Date().toISOString();cfgSave();
+    setStatus("ok","Sincronizado");
+    toast("Dados deste aparelho enviados para a nuvem (Firebase).");
+  }).catch(function(err){
+    cloudSyncing=false;cloudDirty=true;
+    setStatus("error",fbErrorMessage(err)+" Os dados continuam salvos neste aparelho.");
+  });
+}
 /* Conta criada enquanto a nuvem ainda baixava ficava marcada como pendente
    mas nunca era enviada (o timer do debounce nunca era criado nesse caso).
    Estas funções fecham essa corrida: envio imediato e download das contas. */
 window.ftthHasCloudToken=function(){return hasToken()};
+window.ftthCloudReady=function(){return cloudReady};
 window.ftthCloudPushNow=function(){
   if(!hasToken())return;
+  if(fbDbEmpty){fbSeedNow();return}
   if(!cloudReady||cloudHold){cloudDirty=true;return}
   clearTimeout(cloudTimer);cloudPush();
 };
 window.ftthCloudDownload=function(){
-  if(!hasToken())return Promise.reject(new Error("Nuvem não configurada neste aparelho."));
-  return ghGetFile().then(function(res){
+  if(!hasToken())return Promise.reject(new Error("Entre com e-mail e senha para baixar da nuvem."));
+  return fbGetState().then(function(res){
     if(res.missing||!res.data)return {added:0};
     var before=authAccounts().map(function(a){return authNormEmail(a.email)});
     var merged=mergeAccounts(res.data.accounts,authAccounts());
@@ -6585,29 +6769,13 @@ window.ftthCloudDownload=function(){
     return {added:added};
   });
 };
-/* Aparelho novo: o usuário cola o token UMA vez na tela de login. O token
-   fica guardado só neste aparelho (localStorage roma_ftth_cloud_v1) e nunca
-   vai para o código do aplicativo nem para o dados.json. */
-window.ftthCloudSetToken=function(tok){
-  tok=String(tok||"").trim();
-  if(!tok)return false;
-  CFG.token=tok;cfgSave();
-  cloudReady=false;cloudHold=false;
-  return true;
-};
-/* Token inválido ou expirado: apaga o token guardado para o usuário poder
-   colar um token novo, em vez de travar sempre no mesmo erro. */
-window.ftthCloudClearToken=function(){
-  CFG.token="";cfgSave();
-  cloudReady=false;cloudHold=false;
-};
 /* Baixa da nuvem a conta E todos os dados (projetos, POPs, CTOs, cabos,
    clientes, fusões) e aplica neste aparelho. Usado no login: num aparelho
    novo, conta e dados chegam juntos; num aparelho já vinculado, o download
    acontece sozinho antes de validar o login. */
 window.ftthCloudDownloadAll=function(){
-  if(!hasToken())return Promise.reject(new Error("Nuvem não configurada neste aparelho."));
-  return ghGetFile().then(function(res){
+  if(!hasToken())return Promise.reject(new Error("Entre com e-mail e senha para baixar da nuvem."));
+  return fbGetState().then(function(res){
     if(res.missing||!res.data)return {added:0,appliedData:false,missing:true};
     var before=(authAccounts()||[]).map(function(a){return authNormEmail(a.email)});
     var cloudAccs=Array.isArray(res.data.accounts)?res.data.accounts:[];
@@ -6625,6 +6793,10 @@ window.ftthCloudDownloadAll=function(){
   });
 };
 window.ftthCloudActivate=function(quiet){cloudActivate(!!quiet)};
+window.fbEnsureAuth=fbEnsureAuth;
+window.fbAvailable=fbAvailable;
+window.fbErrorMessage=fbErrorMessage;
+window.ftthCloudAuthEmail=function(){return fbAuthedEmail()};
 function normalizeState(d){
   if(!d||!d.projects||!d.projects.length)throw new Error("O arquivo de dados da nuvem está vazio ou incompleto. Os dados deste aparelho não foram alterados.");
   ["elements","cables","areas","otdr","folders","pendencias","users","team","apiTokens","accounts"].forEach(function(k){if(!Array.isArray(d[k]))d[k]=[]});
@@ -6707,132 +6879,108 @@ function applyCloudData(data){
   if(_preserved&&cloudReady&&!cloudHold)cloudPush();
 }
 function isPristineLocal(){return S.elements.length===0&&S.cables.length===0&&S.projects.length<=1}
+
 function cloudActivate(quiet){
-  if(!hasToken())return;
+  if(!fbAvailable()){
+    setStatus("error","O Firebase não carregou neste aparelho (sem internet ou SDK bloqueado). Os dados ficam salvos só aqui.");
+    return;
+  }
+  if(!hasToken()){
+    setStatus("","Entre com e-mail e senha para ativar a nuvem.");
+    return;
+  }
+  if(fbListenerOn)return;
+  fbListenerOn=true;
   cloudHold=true;
+  fbFirstValue=true;
   setStatus("saving","Baixando dados da nuvem…");
-  ghGetFile().then(function(res){
+  /* Ouvinte em tempo real: quando outro aparelho muda algo, os dados
+     chegam aqui sozinhos e a interface redesenha — sem erro 409 e sem
+     precisar apertar "Sincronizar agora". */
+  fbStateRef.on("value",function(snap){
+    var first=fbFirstValue;fbFirstValue=false;
     cloudReady=true;cloudHold=false;
-    if(res.missing){
-      setStatus("pending","Nuvem conectada — enviando os dados deste aparelho…");
-      cloudPush();
-    }else{
-      var cloudAccs=Array.isArray(res.data.accounts)?res.data.accounts:[];
-      var localOnly=(authAccounts()||[]).filter(function(a){return cloudAccs.map(function(c){return authNormEmail(c.email)}).indexOf(authNormEmail(a.email))<0});
-      applyCloudData(res.data);
-      CFG.lastSync=new Date().toISOString();cfgSave();
-      setStatus("ok","Sincronizado");
-      if(!quiet)toast("Dados da nuvem carregados.");
-      /* Conta criada durante o download, ou antes de a nuvem existir:
-         estava pendente e nunca saía. Agora o envio acontece assim que
-         a nuvem fica pronta. */
-      if(cloudDirty||localOnly.length)cloudPush();
+    if(!snap.exists()){
+      /* Banco vazio: NÃO apaga os dados locais. A migração (importar o
+         backup JSON) ainda não foi feita — o status avisa e os dados
+         deste aparelho ficam intactos até lá. Os envios automáticos
+         ficam pausados (fbDbEmpty) para não correr com a importação do
+         console; "Sincronizar agora" envia os dados deste aparelho. */
+      fbDbEmpty=true;
+      setStatus("pending","Nuvem vazia — aguardando a migração dos dados. Os dados deste aparelho foram mantidos; importe o backup JSON no console do Firebase, ou toque em “Sincronizar agora” para enviar os dados deste aparelho.");
+      return;
     }
-  }).catch(function(err){
+    fbDbEmpty=false;
+    var val=snap.val();
+    if(stableStringify(val)===fbLastSent)return; /* eco da nossa própria gravação */
+    var cloudAccs=Array.isArray(val.accounts)?val.accounts:[];
+    var localOnly=(authAccounts()||[]).filter(function(a){return cloudAccs.map(function(c){return authNormEmail(c.email)}).indexOf(authNormEmail(a.email))<0});
+    applyCloudData(val);
+    CFG.lastSync=new Date().toISOString();cfgSave();
+    setStatus("ok","Sincronizado");
+    if(first&&!quiet)toast("Dados da nuvem carregados.");
+    if(cloudDirty||localOnly.length)cloudPush();
+  },function(err){
     cloudHold=false;cloudReady=false;
-    setStatus("error",((err&&err.message)||"Não foi possível baixar os dados da nuvem.")+" Usando os dados deste aparelho.");
+    setStatus("error",fbErrorMessage(err)+" Usando os dados deste aparelho.");
     if(!quiet)toast("Sem acesso à nuvem agora — usando os dados deste aparelho.");
   });
 }
-/* ---------- Seção "Nuvem (GitHub)" nas Configurações ---------- */
+
+/* ---------- Seção "Nuvem (Firebase)" nas Configurações ---------- */
 window.renderCloudSection=function(box){
   if(!box)return;
-  var configured=hasToken();
+  var fbOk=fbAvailable();
+  var email=fbAuthedEmail();
   box.innerHTML=
-   '<h3 style="margin:16px 0 4px;font-size:15px">☁️ Nuvem (GitHub)</h3>'+
-   (configured?"":'<p class="note" style="border:1px solid #f5d9a8;background:#fffaf0;border-radius:10px;padding:9px 12px">⚠ A nuvem ainda não está configurada: por enquanto os dados ficam salvos <b>só neste aparelho</b>. Configure o token abaixo para salvar no GitHub e abrir o sistema em qualquer aparelho com os mesmos dados.</p>')+
-   '<p class="note">Os dados da rede (projetos, CTOs, CEOs, POPs, postes, cabos e clientes) e a sua conta são salvos no arquivo <b>'+esc(CFG.file||"dados.json")+'</b> do repositório <b>privado</b> no seu GitHub. O que você faz no computador aparece no celular e vice-versa. Os dados ficam no repositório privado — nunca no repositório público do aplicativo.</p>'+
-   '<div class="f"><label>Token do GitHub</label><div class="cl-tokenrow"><input id="cl_token" type="password" autocomplete="off" placeholder="github_pat_..." value="'+esc(CFG.token||"")+'"><button class="btn small" id="cl_show" type="button">Mostrar</button><button class="btn small" id="cl_copy" type="button">Copiar</button></div></div>'+
-   '<div class="frow"><div class="f"><label>Repositório</label><input id="cl_repo" value="'+esc(CFG.repo||"")+'"></div>'+
-   '<div class="f"><label>Branch</label><input id="cl_branch" value="'+esc(CFG.branch||"main")+'"></div></div>'+
-   '<div class="f"><label>Arquivo de dados</label><input id="cl_file" value="'+esc(CFG.file||"dados.json")+'"></div>'+
-   '<div class="cl-status'+(cloudStatusKind==="ok"?" ok":cloudStatusKind==="error"?" error":"")+'" id="cl_status">'+esc(cloudStatusMsg||(configured?"Nuvem configurada neste aparelho.":"Nuvem não configurada."))+'</div>'+
+   '<h3 style="margin:16px 0 4px;font-size:15px">☁️ Nuvem (Firebase)</h3>'+
+   (fbOk?"":'<p class="note" style="border:1px solid #f5d9a8;background:#fffaf0;border-radius:10px;padding:9px 12px">⚠ O Firebase não carregou neste aparelho (sem internet ou o carregamento do SDK foi bloqueado). Por enquanto os dados ficam salvos <b>só neste aparelho</b> — quando a conexão voltar, recarregue a página para ativar a nuvem.</p>')+
+   '<p class="note">Os dados da rede (projetos, CTOs, CEOs, POPs, postes, cabos e clientes) e a sua conta são salvos em tempo real no <b>Firebase Realtime Database</b> do projeto <b>roma-telecom-ftth</b>. O que você faz no computador aparece no celular e vice-versa, sem precisar sincronizar à mão. Não há mais token: basta entrar com o <b>mesmo e-mail e senha</b> em qualquer aparelho.</p>'+
+   '<p class="note" style="margin:6px 0">Conta da nuvem: <b>'+esc(email||"não conectado — entre com e-mail e senha")+'</b></p>'+
+   '<div class="cl-status'+(cloudStatusKind==="ok"?" ok":cloudStatusKind==="error"?" error":"")+'" id="cl_status">'+esc(cloudStatusMsg||(email?"Nuvem pronta.":"Entre para ativar a nuvem."))+'</div>'+
    '<p class="note" id="cl_last" style="margin:6px 0 0">Última sincronização: '+fmtSync(CFG.lastSync)+'</p>'+
    '<div class="actions"><button class="btn" id="cl_test" type="button">Testar conexão</button><button class="btn primary" id="cl_sync" type="button">Sincronizar agora</button></div>'+
-   '<div class="wl-steps"><b style="font-size:13.5px">O que é esse token?</b><p class="note" style="margin:6px 0">É uma senha do GitHub feita só para este aplicativo ler e gravar os seus dados. Ele fica guardado <b>somente neste aparelho</b> — nunca vai para o código do aplicativo nem para dentro do repositório.</p><b style="font-size:13.5px">Como criar o token:</b><ol><li>Abra <b>github.com</b> e entre na sua conta.</li><li>Avatar → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b>.</li><li><b>Generate new token</b>: nome “Roma FTTH”, acesso somente ao repositório <b>roma-telecom-dados</b>.</li><li>Em Permissions, marque <b>Contents: Read and write</b>, gere o token e cole no campo acima.</li></ol><p class="note" style="margin:0">Ao abrir o aplicativo, os dados da nuvem são baixados automaticamente. A cada alteração, o envio é feito sozinho depois de alguns segundos.</p></div>'+
-   '<div class="wl-steps" style="margin-top:10px"><b style="font-size:13.5px">Usar o sistema em outro aparelho</b><p class="note" style="margin:6px 0">A sua conta e todos os dados viajam juntos na nuvem. Para entrar em outro computador ou celular:</p><ol><li>Abra o aplicativo no outro aparelho.</li><li>Na tela de login, toque em <b>“Baixar meus dados da nuvem”</b>.</li><li>Cole o token abaixo <b>uma só vez</b> (toque em <b>Copiar</b> ao lado do token) e toque em <b>“Baixar dados e entrar”</b>.</li></ol><p class="note" style="margin:0">Depois disso o outro aparelho fica vinculado: nas próximas vezes você entra só com e-mail e senha, sem colar o token de novo. O token é só a chave da nuvem — <b>não é a sua senha de entrada</b>.</p></div>';
-  function readFields(){
-    var t=document.getElementById("cl_token"),r=document.getElementById("cl_repo"),b=document.getElementById("cl_branch"),f=document.getElementById("cl_file");
-    if(t)CFG.token=t.value.trim();
-    if(r&&r.value.trim())CFG.repo=r.value.trim();
-    if(b&&b.value.trim())CFG.branch=b.value.trim();
-    if(f&&f.value.trim())CFG.file=f.value.trim();
-    cfgSave();
-  }
-  ["cl_token","cl_repo","cl_branch","cl_file"].forEach(function(id){
-    var el=document.getElementById(id);
-    if(el)el.addEventListener("change",function(){
-      var had=hasToken();readFields();
-      if(!had&&hasToken()){cloudActivate(true)}
-      else if(!hasToken()){cloudReady=false;setStatus("","Nuvem não configurada.")}
-      else setStatus(cloudStatusKind,cloudStatusMsg||"Nuvem configurada neste aparelho.");
-    });
-  });
-  var show=document.getElementById("cl_show");
-  if(show)show.addEventListener("click",function(){
-    var t=document.getElementById("cl_token");if(!t)return;
-    var pw=t.type==="password";t.type=pw?"text":"password";show.textContent=pw?"Ocultar":"Mostrar";
-  });
-  var copy=document.getElementById("cl_copy");
-  if(copy)copy.addEventListener("click",function(){
-    var t=document.getElementById("cl_token");
-    if(!t||!t.value){toast("Não há token para copiar.");return}
-    function done(){toast("Token copiado.")}
-    function fallback(){var was=t.type;t.type="text";t.select();try{document.execCommand("copy");done()}catch(e){toast("Não foi possível copiar automaticamente. Toque no token, selecione e copie.")}t.type=was}
-    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t.value).then(done,fallback);
-    else fallback();
-  });
+   '<div class="wl-steps"><b style="font-size:13.5px">Usar o sistema em outro aparelho</b><p class="note" style="margin:6px 0">A sua conta e todos os dados viajam juntos na nuvem. Para entrar em outro computador ou celular:</p><ol><li>Abra o aplicativo no outro aparelho.</li><li>Entre com o <b>mesmo e-mail e senha</b> da sua conta.</li><li>Os dados baixam sozinhos e o aparelho fica vinculado.</li></ol><p class="note" style="margin:0">Na primeira vez depois da migração, a conta é criada na nuvem com a senha que você digitar no login — use a mesma senha da sua conta local.</p></div>';
   var test=document.getElementById("cl_test");
   if(test)test.addEventListener("click",function(){
-    readFields();
-    if(!hasToken()){toast("Cole o token do GitHub primeiro.");return}
-    setStatus("saving","Testando conexão com o GitHub…");
-    fetch("https://api.github.com/repos/"+String(CFG.repo||"").trim(),{headers:ghHeaders(false)}).then(function(r){
-      if(r.status===401)throw new Error(ghError(401));
-      if(r.status===404)throw new Error("Repositório “"+CFG.repo+"” não encontrado (404) — ou o token não tem acesso a ele.");
-      if(!r.ok)throw new Error(ghError(r.status));
-      return ghGetFile();
-    }).then(function(res){
+    if(!fbAvailable()){setStatus("error","O Firebase não carregou neste aparelho. Recarregue a página com internet.");return}
+    if(!hasToken()){setStatus("error","Nuvem não conectada: entre com e-mail e senha primeiro.");return}
+    setStatus("saving","Testando conexão com o Firebase…");
+    fbGetState().then(function(res){
       cloudReady=true;cloudHold=false;
       if(res.missing){
-        setStatus("ok","Conexão OK! O arquivo "+(CFG.file||"dados.json")+" ainda não existe na nuvem — ele será criado na primeira sincronização.");
-        toast("Conexão com o GitHub OK.");
+        setStatus("ok","Conexão OK! O banco ainda está vazio — importe o backup JSON no console do Firebase para migrar os dados, ou toque em “Sincronizar agora” para enviar os dados deste aparelho.");
+        toast("Conexão com o Firebase OK.");
       }else{
         setStatus("ok","Conexão OK! Dados encontrados na nuvem.");
-        toast("Conexão com o GitHub OK.");
-        if(isPristineLocal()&&res.data){applyCloudData(res.data);CFG.lastSync=new Date().toISOString();cfgSave();setStatus("ok","Sincronizado");toast("Dados da nuvem baixados para este aparelho.")}
+        toast("Conexão com o Firebase OK.");
       }
-    }).catch(function(err){setStatus("error",(err&&err.message)||"Falha ao testar a conexão.")});
+    }).catch(function(err){setStatus("error",fbErrorMessage(err))});
   });
   var sync=document.getElementById("cl_sync");
   if(sync)sync.addEventListener("click",function(){
-    readFields();
-    if(!hasToken()){toast("Configure o token do GitHub primeiro.");return}
+    if(!fbAvailable()){toast("O Firebase não carregou neste aparelho.");return}
+    if(!hasToken()){toast("Entre com e-mail e senha primeiro para sincronizar.");return}
+    if(!cloudReady){cloudActivate(true);toast("Ativando a nuvem… Toque em “Sincronizar agora” de novo para enviar os dados.");return}
     setStatus("saving","Sincronizando…");
-    ghRefreshSha().then(function(){return ghPut(false)}).then(function(){
-      cloudReady=true;cloudHold=false;cloudDirty=false;
-      CFG.lastSync=new Date().toISOString();cfgSave();
-      setStatus("ok","Sincronizado");
-      toast("Dados salvos na nuvem (GitHub).");
-    }).catch(function(err){
-      setStatus("error",(err&&err.message)||"Falha ao sincronizar.");
-      toast("Não foi possível sincronizar agora. Os dados continuam salvos neste aparelho.");
-    });
+    window.ftthCloudPushNow();
   });
 };
-/* ---------- Tela de login (a antiga tela do token saiu da entrada; o token fica em Configurações → Nuvem) ---------- */
+/* ---------- Tela de login (a nuvem é o login: e-mail + senha entram no Firebase Auth; não há mais token) ---------- */
+
 /* ---------- Inicialização da nuvem ---------- */
 window.save=function(){_origSave();scheduleSync()};
 var pill=document.getElementById("cloudPill");
 if(pill)pill.addEventListener("click",function(){if(typeof showView==="function")showView("gconfig")});
 window.addEventListener("online",function(){if(cloudDirty&&cloudReady&&!cloudHold)cloudPush()});
+fbInit();
 authBind();
 if(authLoggedIn()){
   hideLogin();
-  if(hasToken())cloudActivate(false);else setStatus("","Nuvem não configurada.");
+  cloudActivate(false);
 }else{
   showLogin();
-  if(hasToken())cloudActivate(true);
+  cloudActivate(true);
 }
 })();
 </script>
