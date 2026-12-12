@@ -641,6 +641,8 @@ svg text{font-family:inherit}
    <h4>DIAGRAMA</h4>
    <button class="ebtn" id="edFit">▦ Ajustar à Grade</button>
    <button class="ebtn" id="edOrganize" title="Rearranja cabos e splitters sem sobreposição e com o mínimo de cruzamentos — nenhuma ligação muda">▦ Organizar</button>
+   <button class="ebtn" id="edRouteMode" title="Editar por onde cada cabo/fusão passa dentro da caixa: clique no cabo para criar um ponto e arraste">✎ Editar caminho dos cabos</button>
+   <button class="ebtn" id="edRouteAuto" title="Apaga os caminhos editados e volta para a rota automática em ângulo reto, sem cabos um por cima do outro">⌗ Rota automática</button>
    <button class="ebtn" id="edUndo">↩ Desfazer</button>
    <button class="ebtn" id="edRedo">↪ Refazer</button>
    <button class="ebtn" id="edDelNode">🗑 Excluir item</button>
@@ -2487,6 +2489,7 @@ var edFusTool=null;
 var edFusDrag=null;
 var edFusStroke=null;
 var edFusMove=null;
+var edRouteMode=false;var edRouteDrag=null;var edRouteLastClick={id:"",idx:-1,t:0};
 var edFusPosPrev=null;
 var edFusUndo=[],edFusRedo=[];
 var edFusGeom=null;
@@ -3993,6 +3996,17 @@ function edFusHint(){
   }
   el.insertAdjacentHTML("beforeend",'<button class="fh-x" id="fhX" type="button" aria-label="Fechar instruções">✕</button>');var _fx=document.getElementById("fhX");if(_fx)_fx.addEventListener("click",function(ev){ev.stopPropagation();edFusHintOff=true;edFusHint()});
 }
+/* Caminho editável de cada fusão dentro da caixa (CTO/CEO): sp.route
+   guarda os pontos intermediários escolhidos pelo usuário. Sem route,
+   a rota é automática em ângulo reto com canal deslocado por fusão,
+   para um cabo não passar por cima do outro. */
+function edRoutePts(sp,a,b,idx){
+  if(sp.route&&sp.route.length)return [a].concat(sp.route.map(function(q){return{x:q.x,y:q.y}}),[b]);
+  if(Math.abs(a.y-b.y)<8)return [a,b];
+  var midX=Math.round(a.x+(b.x-a.x)/2+(((idx||0)%7)-3)*16);
+  return [a,{x:midX,y:a.y},{x:midX,y:b.y},b];
+}
+function edRoutePointsAttr(pts){return pts.map(function(q){return Math.round(q.x)+","+Math.round(q.y)}).join(" ")}
 function edRenderFus(){
   if(!edE)return;
   edFusPrune();
@@ -4121,16 +4135,22 @@ function edRenderFus(){
     });
     s+='</g>';
   });
-  edSplices().forEach(function(sp){
+  edSplices().forEach(function(sp,spIdx){
     var a=edFusSrcPos(sp.kind==="fiber"?{kind:"fiber",cableId:sp.cableId,fiber:sp.fiber}:{kind:"out",nodeId:sp.fromId,out:sp.fromOut});
     var b=edFusTargetPos(sp);
     if(!a||!b)return;
     var col=sp.kind==="fiber"?edFusFiberColor(sp.fiber):(sp.toKind==="fiber"?edFusFiberColor(sp.toFiber):"#111827");
     var sel=!!edFusSelSet["l:"+sp.id];
-    if(sel)s+='<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="#17202b" stroke-opacity="0.25" stroke-width="9" pointer-events="none"/>';
-    s+='<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="'+col+'" stroke-width="'+(sel?4.5:3)+'" pointer-events="none"/>';
+    var pts=edRoutePts(sp,a,b,spIdx),pattr=edRoutePointsAttr(pts);
+    if(sel)s+='<polyline points="'+pattr+'" fill="none" stroke="#17202b" stroke-opacity="0.25" stroke-width="9" stroke-linejoin="round" pointer-events="none"/>';
+    s+='<polyline points="'+pattr+'" fill="none" stroke="'+col+'" stroke-width="'+(sel?4.5:3)+'" stroke-linejoin="round" stroke-linecap="round" data-route-line="'+sp.id+'" pointer-events="none"/>';
     s+='<circle cx="'+a.x+'" cy="'+a.y+'" r="4" fill="'+col+'" pointer-events="none"/><circle cx="'+b.x+'" cy="'+b.y+'" r="4" fill="'+col+'" pointer-events="none"/>';
-    s+='<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="rgba(0,0,0,0)" stroke-width="16" data-link="'+sp.id+'" style="pointer-events:stroke"/>';
+    s+='<polyline points="'+pattr+'" fill="none" stroke="rgba(0,0,0,0)" stroke-width="16" data-link="'+sp.id+'" style="pointer-events:stroke"/>';
+    if(edRouteMode||sel){
+      pts.slice(1,-1).forEach(function(q,qi){
+        s+='<circle cx="'+q.x+'" cy="'+q.y+'" r="7" fill="#fff" stroke="#ff6a00" stroke-width="2.5" data-route-pt="'+sp.id+":"+qi+'" style="cursor:move"><title>Arraste para mudar por onde o cabo passa · clique duas vezes para apagar o ponto</title></circle>';
+      });
+    }
   });
   if(vflTrace)vflTrace.edges.forEach(function(e2){
     s+='<line x1="'+e2.ax+'" y1="'+e2.ay+'" x2="'+e2.bx+'" y2="'+e2.by+'" stroke="#e5484d" stroke-width="6" stroke-linecap="round" pointer-events="none"/>';
@@ -4185,6 +4205,39 @@ function bindFusSvg(){
     var oEl=t.closest?t.closest("[data-out]"):null;
     var iEl=t.closest?t.closest("[data-in]"):null;
     var lEl=t.closest?t.closest("[data-link]"):null;
+    var rEl=t.closest?t.closest("[data-route-pt]"):null;
+    if(edRouteMode&&(rEl||lEl)){
+      var _spId=rEl?rEl.dataset.routePt.split(":")[0]:lEl.dataset.link;
+      var _sp=edSplices().find(function(x){return x.id===_spId});
+      if(_sp){
+        var _a=edFusSrcPos(_sp.kind==="fiber"?{kind:"fiber",cableId:_sp.cableId,fiber:_sp.fiber}:{kind:"out",nodeId:_sp.fromId,out:_sp.fromOut});
+        var _b=edFusTargetPos(_sp);
+        if(_a&&_b){
+          if(!_sp.route||!_sp.route.length)_sp.route=edRoutePts(_sp,_a,_b,edSplices().indexOf(_sp)).slice(1,-1);
+          var _idx;
+          if(rEl){
+            _idx=+rEl.dataset.routePt.split(":")[1];
+            var _now=Date.now();
+            if(edRouteLastClick.id===_spId&&edRouteLastClick.idx===_idx&&_now-edRouteLastClick.t<400){
+              _sp.route.splice(_idx,1);edRouteLastClick={id:"",idx:-1,t:0};edRender();toast("Ponto apagado — clique em Aplicar ou “Salvar e sair” para gravar.");return;
+            }
+            edRouteLastClick={id:_spId,idx:_idx,t:_now};
+          }else{
+            var _pts=[_a].concat(_sp.route,[_b]),_best=1,_bd=1e18;
+            for(var _i=0;_i<_pts.length-1;_i++){
+              var _mx=(_pts[_i].x+_pts[_i+1].x)/2,_my=(_pts[_i].y+_pts[_i+1].y)/2;
+              var _d=Math.hypot(p.x-_mx,p.y-_my);if(_d<_bd){_bd=_d;_best=_i}
+            }
+            _sp.route.splice(_best,0,{x:Math.round(p.x),y:Math.round(p.y)});_idx=_best;
+          }
+          edFusSelSet={};edFusSelSet["l:"+_spId]=true;
+          edRouteDrag={id:_spId,idx:_idx,a:_a,b:_b};
+          edRender();
+          try{var _svg=document.getElementById("edSvg");if(_svg&&_svg.setPointerCapture)_svg.setPointerCapture(ev.pointerId)}catch(err){}
+          return;
+        }
+      }
+    }
     if(edVFL){
       var cEl0=t.closest?t.closest("[data-client]"):null;
       if(cEl0){
@@ -4312,7 +4365,19 @@ function bindFusSvg(){
   });
   svg.addEventListener("pointermove",function(ev){
     var p=svgPoint(svg,ev);
-    if(edFusMove){
+    if(edRouteDrag){
+      var _sp2=edSplices().find(function(x){return x.id===edRouteDrag.id});
+      if(_sp2&&_sp2.route&&_sp2.route[edRouteDrag.idx]){
+        _sp2.route[edRouteDrag.idx]={x:Math.round(p.x),y:Math.round(p.y)};
+        var _pts2=[edRouteDrag.a].concat(_sp2.route,[edRouteDrag.b]);
+        var _ln=svg.querySelector('[data-route-line="'+edRouteDrag.id+'"]');
+        var _hit=svg.querySelector('[data-link="'+edRouteDrag.id+'"]');
+        var _hd=svg.querySelector('[data-route-pt="'+edRouteDrag.id+":"+edRouteDrag.idx+'"]');
+        if(_ln)_ln.setAttribute("points",edRoutePointsAttr(_pts2));
+        if(_hit)_hit.setAttribute("points",edRoutePointsAttr(_pts2));
+        if(_hd){_hd.setAttribute("cx",Math.round(p.x));_hd.setAttribute("cy",Math.round(p.y))}
+      }
+    }else if(edFusMove){
       var mdx=p.x-edFusMove.x0,mdy=p.y-edFusMove.y0;
       if(Math.hypot(mdx,mdy)>4)edFusMove.moved=true;
       var mnx=Math.max(0,Math.round(edFusMove.ox+mdx)),mny=Math.max(0,Math.round(edFusMove.oy+mdy));
@@ -4335,6 +4400,7 @@ function bindFusSvg(){
     }else if(edFusPanDrag){var _pdx=p.x-edFusPanDrag.x0,_pdy=p.y-edFusPanDrag.y0;if(Math.hypot(_pdx,_pdy)>4)edFusPanDrag.moved=true;var _g2=edFusGeom;if(_g2){var _w2=_g2.contentW/edFusZoom,_h2=_g2.contentH/edFusZoom;edFusPan.x=Math.max(0,Math.min(edFusPanDrag.ox-_pdx,Math.max(0,_g2.contentW-_w2)));edFusPan.y=Math.max(0,Math.min(edFusPanDrag.oy-_pdy,Math.max(0,_g2.contentH-_h2)));var _svg2=document.getElementById("edSvg");if(_svg2)_svg2.setAttribute("viewBox",edFusPan.x+" "+edFusPan.y+" "+_w2+" "+_h2);}}
   });
   svg.addEventListener("pointerup",function(ev){
+    if(edRouteDrag){edRouteDrag=null;edRender();toast("Caminho ajustado — clique em Aplicar ou “Salvar e sair” para gravar.");return}
     if(edFusPanDrag){var _pd=edFusPanDrag;edFusPanDrag=null;if(_pd.moved){edRender();}return;}
     if(edFusMove){
       var mm=edFusMove;edFusMove=null;
@@ -4584,6 +4650,18 @@ document.getElementById("edOrganize").addEventListener("click",function(){
   if(!edE)return;
   if(edTab==="fus"){edFusOrganize();return}
   document.getElementById("edFit").click();
+});
+document.getElementById("edRouteMode").addEventListener("click",function(){
+  edRouteMode=!edRouteMode;this.classList.toggle("on",edRouteMode);
+  if(edRouteMode&&edTab!=="fus")setEdTab("fus");
+  edRender();
+  toast(edRouteMode?"Editar caminho ligado: clique num cabo para criar um ponto, arraste o ponto para onde o cabo deve passar, clique duas vezes num ponto para apagar.":"Editar caminho desligado.");
+});
+document.getElementById("edRouteAuto").addEventListener("click",function(){
+  if(!edE)return;
+  edFusUndo.push(JSON.stringify(edE.splices||[]));edFusRedo=[];
+  edSplices().forEach(function(sp){delete sp.route});
+  edRender();toast("Rota automática aplicada — clique em Aplicar ou “Salvar e sair” para gravar.");
 });
 document.getElementById("edUndo").addEventListener("click",edDoUndo);
 document.getElementById("edRedo").addEventListener("click",edDoRedo);
