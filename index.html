@@ -640,7 +640,7 @@ svg text{font-family:inherit}
    </div>
    <h4>DIAGRAMA</h4>
    <button class="ebtn" id="edFit">▦ Ajustar à Grade</button>
-   <button class="ebtn" id="edOrganize" title="Rearranja cabos e splitters sem sobreposição e com o mínimo de cruzamentos — nenhuma ligação muda">▦ Organizar</button>
+   <button class="ebtn" id="edOrganize" title="Rearranja cabos e splitters sem sobreposição e com o mínimo de cruzamentos — nenhuma ligação muda">▦ Organizar tudo</button>
    <button class="ebtn" id="edRouteMode" title="Editar por onde cada cabo/fusão passa dentro da caixa: clique no cabo para criar um ponto e arraste">✎ Editar caminho dos cabos</button>
    <button class="ebtn" id="edRouteAuto" title="Apaga os caminhos editados e volta para a rota automática em ângulo reto, sem cabos um por cima do outro">⌗ Rota automática</button>
    <button class="ebtn" id="edUndo">↩ Desfazer</button>
@@ -4648,7 +4648,15 @@ document.getElementById("edFit").addEventListener("click",function(){
 });
 document.getElementById("edOrganize").addEventListener("click",function(){
   if(!edE)return;
-  if(edTab==="fus"){edFusOrganize();return}
+  if(edTab==="fus"){
+    edFusOrganize();
+    edSplices().forEach(function(sp){delete sp.route});
+    edRouteMode=true;
+    var rb=document.getElementById("edRouteMode");if(rb)rb.classList.add("on");
+    edRender();
+    toast("Tudo organizado: cabos e splitters rearranjados e rotas em ângulo reto. O modo Editar caminho ficou ligado — arraste os pontos para ajustar do seu jeito e clique em Aplicar ou “Salvar e sair” para gravar.");
+    return;
+  }
   document.getElementById("edFit").click();
 });
 document.getElementById("edRouteMode").addEventListener("click",function(){
