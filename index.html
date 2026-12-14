@@ -129,6 +129,8 @@ nav.menu button .ic{width:20px;text-align:center;flex:0 0 20px}
 .mk.poste{background:#64748b;border-radius:50%;font-size:13px}.mk.torre{background:#334155;border-radius:50%;font-size:14px}
 .mk.cliente{background:#2563eb;border-radius:50%;font-size:13px}.mk.reserva{background:#2563eb;color:#fff;border-radius:50%;font-size:13px}
 .mk.duto{background:#0ea5e9;border-radius:50%;font-size:13px}.mk.off{filter:grayscale(.7);opacity:.75}
+/* CTO/CEO não implantada: cinza tracejado, igual ao cabo não implantado */
+.mk.naoimpl{background:#64748b!important;border:2px dashed #fff;opacity:.88;filter:grayscale(1)}
 .lbl{background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800;color:#26303d;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 /* DRAWER / PANELS */
 .scrim{position:fixed;inset:0;background:rgba(13,20,30,.45);z-index:1500;display:none}
@@ -666,7 +668,7 @@ svg text{font-family:inherit}
   <label style="font-weight:800;font-size:13px">Status:
    <select id="edStatus">
     <option value="projeto">Em projeto</option>
-    <option value="nao">Não implantado</option>
+    <option value="nao">Não implantada</option>
     <option value="implantado">Implantado</option>
     <option value="certificado">Certificado</option>
    </select>
@@ -820,6 +822,16 @@ function cableMapStyle(c){
   var col=MAP_CABLE_COLORS[cableCat(c)];
   if(col)st.color=col;
   return st;
+}
+/* CTO/CEO não implantada: marcador cinza tracejado no mapa, igual ao
+   cabo não implantado. Só aparência — e.color/status salvos não mudam,
+   elemento antigo sem status conta como implantado (cor normal), e ao
+   marcar Implantada a cor normal (CTO roxo, CEO verde-azulado) volta. */
+function elementNotImplanted(e){
+  return !!e&&(e.type==="cto"||e.type==="ceo")&&e.status==="nao";
+}
+function elementMarkerClass(e,cls){
+  return cls+(e.online===false?" off":"")+(elementNotImplanted(e)?" naoimpl":"");
 }
 /* ---- correção dos FO importados do POP ROMA 2 Santa Maria ----
    A importação KML entrou com todos os cabos em 24 FO, mas o nome traz
@@ -1117,7 +1129,7 @@ function renderAll(){
   markerById={};
   els().forEach(function(e){
     var m=TYPE_META[e.type];if(!m)return;
-    var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'">'+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
+    var icon=L.divIcon({className:"",html:'<div class="mk '+elementMarkerClass(e,m.cls)+'">'+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
     var mk=L.marker([e.lat,e.lng],{icon:icon});
     mk.on("click",function(){if(tool==="select")openElement(e.id);else if(tool==="cabo")addCablePoint(e.lat,e.lng,e.id,e.name)});
     mk.addTo(groups[m.group]);markerById[e.id]=mk;
@@ -1998,7 +2010,7 @@ buildLayerPanel=function(){
   function row(key,ic,label,cls){return '<div class="lrow '+(cls||"")+'"><span class="ic">'+ic+'</span><span>'+label+"</span>"+sw(key)+"</div>"}
   var html=row("hideAll","🚫","Ocultar Todos os Itens");
   html+='<div class="lrow"><span class="ic">▣</span><span>Caixas</span><button class="exp" data-exp="cx" aria-label="Expandir CTO e CEO">▾</button>'+sw("caixas")+"</div>";
-  html+='<div id="exp-cx" style="display:none">'+row("cto","▣","CTO","sub")+row("ceo","▤","CEO","sub")+"</div>";
+  html+='<div id="exp-cx" style="display:none">'+row("cto","▣","CTO","sub")+row("ceo","▤","CEO","sub")+'<div class="lrow sub"><span class="ic" style="color:#64748b">▣</span><span>Não implantada (cinza tracejado)</span></div>'+"</div>";
   html+=row("pops","⌂","POPs")+row("postes","Ψ","Postes")+row("subt","▨","Caixas subt.")+row("condominios","▦","Condomínios")+row("torres","🗼","Torres")+row("dutos","◎","Dutos");
   html+='<div class="lrow"><span class="ic">∿</span><span>Cabos</span><button class="exp" data-exp="cb" aria-label="Expandir tipos de cabo">▾</button>'+sw("cabos")+"</div>";
   html+='<div id="exp-cb" style="display:none">'+row("cabBB","∿","Backbone","sub")+row("cabDist","∿","Distribuição","sub")+row("cabDrop","∿","Drop","sub")+'<div class="lrow sub"><span class="ic" style="color:#64748b">┄</span><span>Não implantado (cinza tracejado)</span></div>'+"</div>";
@@ -2144,7 +2156,7 @@ renderAll=function(){
       dl.bindTooltip(esc(e.name)+" · "+fmtM(cableLen(e.points)),{sticky:true});
       dl.addTo(groups.dutos);return;
     }
-    var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'"'+(e.color?' style="background:'+esc(e.color)+'"':"")+">"+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
+    var icon=L.divIcon({className:"",html:'<div class="mk '+elementMarkerClass(e,m.cls)+'"'+(e.color&&!elementNotImplanted(e)?' style="background:'+esc(e.color)+'"':"")+">"+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
     var mk=L.marker([e.lat,e.lng],{icon:icon,draggable:true});
     mk.on("click",function(){
       if(Date.now()-lastDragEndAt<350)return; /* clique que vem logo após arrastar não abre o elemento */
@@ -2182,6 +2194,7 @@ renderAll=function(){
       if(dragFrom&&(dragFrom[0]!==e.lat||dragFrom[1]!==e.lng))toast(e.name+" movido — os cabos ligados foram junto.");
     });
     mk.on("contextmenu",function(ev){if(ev.originalEvent)ev.originalEvent.preventDefault();ctxElement(e,ev)});
+    if(elementNotImplanted(e))mk.bindTooltip(esc(e.name)+" · Não implantada",{sticky:true});
     mk.addTo(groups[m.group]);markerById[e.id]=mk;
     if(S.display.rotulos){var lbl=L.marker([e.lat,e.lng],{icon:L.divIcon({className:"",html:'<div class="lbl">'+esc(e.name)+"</div>",iconSize:null,iconAnchor:[-20,-14]}),interactive:false});lbl.addTo(groups[m.group])}
     var cov=proj().coverage||200;
@@ -2404,6 +2417,8 @@ function ctxElement(e,ev){
   if(e.type==="cto"||e.type==="ceo"||e.type==="pop")items.push({id:"moverposte",label:"Ψ Mover para um poste"});
   if(e.type==="cto"||e.type==="ceo"||e.type==="pop")
     items.push({id:"raio",label:radiusVisible(e)?"◎ Remover círculo (raio)":"◎ Mostrar círculo (raio)"});
+  if(e.type==="cto"||e.type==="ceo")
+    items.push({id:"naoimpl",label:elementNotImplanted(e)?"▣ Marcar implantada":"▣ Marcar não implantada"});
   items.push("sep",{id:"excluir",label:"🗑 Excluir",dng:true});
   openCtx(items,ev.originalEvent.clientX,ev.originalEvent.clientY);
 }
@@ -2434,6 +2449,12 @@ function ctxAction(id){
   else if(id==="raio"&&e){
     if(radiusVisible(e)){e.showRadius=false;e.hideRadius=true;save();renderAll();toast("Círculo removido de "+e.name+".")}
     else{e.showRadius=true;e.hideRadius=false;save();renderAll();toast("Círculo de raio exibido em "+e.name+".")}
+  }
+  else if(id==="naoimpl"&&e){
+    e.status=elementNotImplanted(e)?"implantado":"nao";
+    hist(e,e.status==="nao"?"Marcada como não implantada":"Marcada como implantada");
+    save();renderAll();
+    toast(e.name+(e.status==="nao"?" não implantada — cinza no mapa.":" implantada — cor normal no mapa."));
   }
   else if(id==="excluir"&&e)delElement(e.id);
   else if((id==="ceditar"||id==="cprops")&&c)openCable(c.id);
@@ -2554,7 +2575,7 @@ function propsModal(e){
   openPanel("Propriedades · "+e.name,
    '<div class="f"><label>Nome</label><input id="pp_name" value="'+esc(e.name)+'"></div>'+
    '<div class="frow"><div class="f"><label>Modelo</label><select id="pp_model"><option value="cto" '+(e.type==="cto"?"selected":"")+'>CTO</option><option value="ceo" '+(e.type==="ceo"?"selected":"")+'>CEO</option></select></div>'+
-   '<div class="f"><label>Status</label><select id="pp_status">'+[["projeto","Em projeto"],["nao","Não implantado"],["implantado","Implantado"],["certificado","Certificado"]].map(function(s){return '<option value="'+s[0]+'" '+((e.status||"projeto")===s[0]?"selected":"")+">"+s[1]+"</option>"}).join("")+'</select></div></div>'+
+   '<div class="f"><label>Status</label><select id="pp_status">'+[["projeto","Em projeto"],["nao","Não implantada"],["implantado","Implantada"],["certificado","Certificado"]].map(function(s){return '<option value="'+s[0]+'" '+((e.status||"projeto")===s[0]?"selected":"")+">"+s[1]+"</option>"}).join("")+'</select></div></div>'+
    '<div class="frow"><div class="f"><label>Cor no mapa</label><input id="pp_color" type="color" value="'+(e.color||(e.type==="cto"?"#7c3aed":"#0d9488"))+'" style="padding:4px;height:44px"></div>'+
    '<div class="f"><label>Pasta (Árvore)</label><select id="pp_folder"><option value="">Não organizados</option>'+folders.map(function(f){return '<option value="'+f.id+'" '+(e.folderId===f.id?"selected":"")+">"+esc(f.name)+"</option>"}).join("")+'</select></div></div>'+
    '<div class="f"><label>Poste vinculado</label><select id="pp_pole"><option value="">— Nenhum —</option>'+postes.map(function(p){return '<option value="'+p.id+'" '+(e.poleId===p.id?"selected":"")+">"+esc(p.name)+"</option>"}).join("")+'</select></div>'+
