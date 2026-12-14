@@ -1952,10 +1952,30 @@ renderTree=function(){
   var ex=document.getElementById("expSelCabs");
   if(ex)ex.addEventListener("click",function(){var sel=cabs().filter(function(c){return treeSelCables[c.id]});try{download(proj().name.replace(/\s+/g,"-")+"-cabos-selecionados.kmz",makeZipBlob("doc.kml",buildKML([],[],sel)));toast(sel.length+" cabo(s) exportados.")}catch(err){download("cabos-selecionados.kml",buildKML([],[],sel),"application/vnd.google-earth.kml+xml")}});
 };
+/* ---- mover elemento levando os cabos ligados junto ----
+   Os pontos do traçado que coincidem com a posição antiga do elemento
+   (extremos ligados e ponto do meio, ex.: cadeia POP→CEO→CTO) passam
+   para a nova posição. Só cabos com o elemento em c.links; o resto do
+   traçado não muda. Retorna os cabos afetados. */
+var cableLineById={},lastDragEndAt=0;
+function moveElementWithCables(e,newLat,newLng){
+  var old=[e.lat,e.lng],affected=[];
+  S.cables.forEach(function(c){
+    if(c.projectId!==e.projectId||!c.links||c.links.indexOf(e.id)<0||!c.points)return;
+    var changed=false;
+    c.points=c.points.map(function(p){
+      if(p&&haversine(p,old)<=2){changed=true;return [newLat,newLng]}
+      return p;
+    });
+    if(changed)affected.push(c);
+  });
+  e.lat=newLat;e.lng=newLng;
+  return affected;
+}
 /* ---- renderização do mapa (versão completa) ---- */
 renderAll=function(){
   Object.keys(groups).forEach(function(k){groups[k].clearLayers()});
-  baseGroup.clearLayers();markerById={};
+  baseGroup.clearLayers();markerById={};cableLineById={};
   var bp=S.projects.find(function(p){return p.id===proj().baseId});
   if(bp)S.elements.filter(function(e){return e.projectId===bp.id}).forEach(function(e){var m=TYPE_META[e.type];if(!m||!e.lat)return;var ic=L.divIcon({className:"",html:'<div class="mk" style="background:#9aa7b4">'+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});L.marker([e.lat,e.lng],{icon:ic,interactive:false}).addTo(baseGroup)});
   els().forEach(function(e){
@@ -1969,10 +1989,29 @@ renderAll=function(){
       dl.addTo(groups.dutos);return;
     }
     var icon=L.divIcon({className:"",html:'<div class="mk '+m.cls+(e.online===false?" off":"")+'"'+(e.color?' style="background:'+esc(e.color)+'"':"")+">"+markerGlyph(m)+"</div>",iconSize:[34,34],iconAnchor:[17,17]});
-    var mk=L.marker([e.lat,e.lng],{icon:icon});
+    var mk=L.marker([e.lat,e.lng],{icon:icon,draggable:true});
     mk.on("click",function(){
+      if(Date.now()-lastDragEndAt<350)return; /* clique que vem logo após arrastar não abre o elemento */
       if(connectCableId){connectCableTo(connectCableId,e);return}
       if(tool==="select")openElement(e.id);else if(tool==="cabo")addCablePoint(e.lat,e.lng,e.id,e.name);
+    });
+    /* arrastar o elemento: os cabos ligados acompanham ao vivo */
+    var dragFrom=null;
+    mk.on("dragstart",function(){dragFrom=[e.lat,e.lng]});
+    mk.on("drag",function(){
+      var ll=mk.getLatLng();
+      if(tool!=="select"||connectCableId||moveTargetId){if(dragFrom)mk.setLatLng(dragFrom);return}
+      moveElementWithCables(e,ll.lat,ll.lng).forEach(function(c){
+        if(cableLineById[c.id])cableLineById[c.id].setLatLngs(c.points);
+      });
+    });
+    mk.on("dragend",function(){
+      lastDragEndAt=Date.now();
+      if(tool!=="select"||connectCableId||moveTargetId){if(dragFrom){e.lat=dragFrom[0];e.lng=dragFrom[1]}renderAll();return}
+      var ll=mk.getLatLng();
+      moveElementWithCables(e,ll.lat,ll.lng);
+      save();renderAll();
+      if(dragFrom&&(dragFrom[0]!==e.lat||dragFrom[1]!==e.lng))toast(e.name+" movido — os cabos ligados foram junto.");
     });
     mk.on("contextmenu",function(ev){if(ev.originalEvent)ev.originalEvent.preventDefault();ctxElement(e,ev)});
     mk.addTo(groups[m.group]);markerById[e.id]=mk;
@@ -1997,7 +2036,7 @@ renderAll=function(){
     });
     line.on("contextmenu",function(ev){if(ev.originalEvent)ev.originalEvent.preventDefault();ctxCable(c,ev)});
     line.bindTooltip(esc(c.name)+" · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points)),{sticky:true});
-    line.addTo(groups.cabos);
+    line.addTo(groups.cabos);cableLineById[c.id]=line;
   });
   ars().forEach(function(a){
     if(a.points.length<3)return;
@@ -2111,7 +2150,7 @@ finishDraw=function(){
 map.on("click",function(ev){
   if(moveTargetId){
     var e=S.elements.find(function(x){return x.id===moveTargetId});
-    if(e){e.lat=ev.latlng.lat;e.lng=ev.latlng.lng;save();renderAll();toast(e.name+" movido para o novo ponto.")}
+    if(e){moveElementWithCables(e,ev.latlng.lat,ev.latlng.lng);save();renderAll();toast(e.name+" movido para o novo ponto — os cabos ligados foram junto.")}
     moveTargetId=null;setTool("select");return;
   }
   if(tool==="regua"){rulerPts.push([ev.latlng.lat,ev.latlng.lng]);drawRuler();return}
