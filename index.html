@@ -89,7 +89,13 @@ nav.menu button .ic{width:20px;text-align:center;flex:0 0 20px}
 .maptype.sat .thumb{background:linear-gradient(135deg,#3f5a36 0 45%,#6b7f4e 45% 70%,#2c4a63 70%)}
 .maptype b{font-size:13.5px;display:block}
 .maptype span{font-size:11.5px;color:var(--muted)}
-.locatebtn{position:absolute;right:12px;bottom:calc(168px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding)));z-index:900;width:48px;height:48px;border-radius:50%;border:0;background:var(--orange);color:#fff;font-size:20px;box-shadow:0 8px 22px rgba(232,93,0,.4)}
+.locatebtn{position:absolute;right:12px;bottom:calc(168px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding)));z-index:900;height:52px;padding:0 18px;border-radius:26px;border:0;background:var(--orange);color:#fff;font-size:14.5px;font-weight:800;box-shadow:0 8px 22px rgba(232,93,0,.45);cursor:pointer;white-space:nowrap}
+.locatebtn:disabled{opacity:.65}
+.gpsopts{display:flex;flex-direction:column;gap:10px;margin:14px 0 4px}
+.gpsopts button{min-height:54px;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:16px;font-weight:800;color:var(--ink);cursor:pointer;text-align:left;padding:10px 14px}
+.gpsopts button small{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-top:2px}
+.gpsopts button.primary{background:var(--orange);border-color:var(--orange);color:#fff}
+.gpsopts button.primary small{color:#ffe3cf}
 .globebtn{position:absolute;right:12px;bottom:calc(228px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding)));z-index:900;width:48px;height:48px;border-radius:50%;border:0;background:#fff;color:#17202b;font-size:23px;display:grid;place-items:center;box-shadow:0 8px 24px rgba(15,30,50,.25);cursor:pointer}
 .globebtn.sat{background:#17202b}
 .layersbtn{position:absolute;top:12px;right:12px;z-index:950;display:none;background:#fff;border:0;border-radius:12px;box-shadow:0 8px 24px rgba(15,30,50,.2);padding:10px 14px;font-weight:800;font-size:13px;min-height:48px}
@@ -592,7 +598,7 @@ svg text{font-family:inherit}
    <div class="body" id="treeBody" style="display:none"></div>
   </div>
   <button class="maptype" id="mapTypeBtn"><span class="thumb"></span><span><b id="mapTypeName">Mapa</b><span>Mudar o tipo de mapa</span></span></button>
-  <button class="locatebtn" id="locateBtn" aria-label="Minha localização">◎</button>
+  <button class="locatebtn" id="locateBtn" aria-label="Marcar minha localização pelo GPS" title="Usar o GPS do celular para marcar poste, CTO ou CEO onde você está">📍 Marcar minha localização</button>
   <button class="globebtn" id="globeBtn" aria-label="Alternar entre mapa de ruas e satélite" title="Alternar Satélite / Rua">🌐</button>
   <div id="mapTypeMenu" role="menu" aria-label="Tipo de mapa">
    <button data-basemap="rua">🗺 Mapa</button>
@@ -950,10 +956,71 @@ function setBasemap(mode){
 }
 document.getElementById("mapTypeBtn").addEventListener("click",function(){setBasemap(baseMode==="rua"?"satelite":"rua")});
 document.getElementById("globeBtn").addEventListener("click",function(){setBasemap((baseMode==="satelite"||baseMode==="hibrido")?"rua":"satelite")});
-document.getElementById("locateBtn").addEventListener("click",function(){
-  if(!navigator.geolocation){toast("Geolocalização não disponível.");return}
-  navigator.geolocation.getCurrentPosition(function(p){map.setView([p.coords.latitude,p.coords.longitude],17);L.circleMarker([p.coords.latitude,p.coords.longitude],{radius:8,color:"#ff6a00",fillColor:"#ff6a00",fillOpacity:.6}).addTo(map)},function(){toast("Não foi possível obter sua localização.")},{timeout:8000});
-});
+/* ============ GPS: marcar poste/CTO/CEO onde o Roma está ============
+   Toca em "📍 Marcar minha localização" -> GPS de alta precisão ->
+   centra o mapa, mostra o ponto e a precisão, e abre as opções.
+   Criar usa createElement (mesma nomeação automática anti-duplicata,
+   mesmo save/Firebase) na coordenada exata do GPS. */
+var gpsPin=null,gpsCircle=null,gpsBusy=false;
+function clearGpsPin(){if(gpsPin){map.removeLayer(gpsPin);gpsPin=null}if(gpsCircle){map.removeLayer(gpsCircle);gpsCircle=null}}
+function gpsErrorMsg(err){
+  if(err&&err.code===1)return "Permissão de localização negada. Libere a localização para este site nas configurações do navegador e tente de novo.";
+  if(err&&err.code===3)return "O GPS demorou para responder. Vá para um lugar aberto, sem telhado por cima, e tente de novo.";
+  return "Não foi possível obter sua localização pelo GPS. Confira se a localização do celular está ligada e tente de novo.";
+}
+function openGpsOptions(lat,lng,acc){
+  var near=null,nearD=1e18;
+  els().forEach(function(e){if(e.type!=="poste")return;var d=haversine([lat,lng],[e.lat,e.lng]);if(d<nearD){nearD=d;near=e}});
+  if(nearD>25)near=null;
+  var accTxt=acc!=null&&isFinite(acc)?"± "+Math.round(acc)+" m":"não informada";
+  var m=document.getElementById("modal");
+  document.getElementById("modalBox").innerHTML=
+    '<div class="mhead"><h2>📍 Você está aqui</h2><button class="mx" id="gpsX" type="button" aria-label="Fechar">✕</button></div>'+
+    '<p class="sub">Projeto <b>'+esc(proj().name)+'</b> · precisão do GPS: <b>'+accTxt+'</b><br>Coordenadas: '+lat.toFixed(6)+", "+lng.toFixed(6)+'</p>'+
+    (near?'<p class="note">⚠ Já existe o poste <b>'+esc(near.name)+'</b> a '+Math.round(nearD)+' m daqui. Se a caixa vai nesse poste, toque em CTO ou CEO que ela já fica vinculada a ele.</p>':"")+
+    '<div class="gpsopts">'+
+    '<button type="button" class="primary" data-gpstype="poste">Ψ '+(near?"Marcar outro poste aqui":"Marcar poste aqui")+'<small>cria o poste '+esc(nextName("poste"))+' neste ponto exato</small></button>'+
+    '<button type="button" data-gpstype="cto">▣ Colocar CTO aqui<small>cria a '+esc(nextName("cto"))+' neste ponto exato</small></button>'+
+    '<button type="button" data-gpstype="ceo">▤ Colocar CEO aqui<small>cria a '+esc(nextName("ceo"))+' neste ponto exato</small></button>'+
+    '</div>'+
+    '<div class="actions"><button class="btn" id="gpsAgain" type="button">↻ Atualizar GPS</button><button class="btn" id="gpsCancel" type="button">Cancelar</button></div>';
+  m.classList.add("open");
+  document.getElementById("gpsX").addEventListener("click",closeModal);
+  document.getElementById("gpsCancel").addEventListener("click",closeModal);
+  document.getElementById("gpsAgain").addEventListener("click",function(){closeModal();markMyLocation()});
+  document.querySelectorAll("[data-gpstype]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var type=b.dataset.gpstype;
+      closeModal();
+      var e=createElement(type,lat,lng);
+      if(e){
+        if(near&&(type==="cto"||type==="ceo")){e.poleId=near.id;save();toast(e.name+" colocada no poste "+near.name+".")}
+        clearGpsPin();
+      }
+    });
+  });
+}
+function markMyLocation(){
+  if(gpsBusy)return;
+  if(!navigator.geolocation){toast("Este navegador não tem geolocalização. Abra o sistema no celular, com o GPS ligado.");return}
+  gpsBusy=true;
+  var btn=document.getElementById("locateBtn");
+  var oldTxt=btn.textContent;btn.disabled=true;btn.textContent="📍 Buscando GPS…";
+  toast("Buscando sua localização pelo GPS…");
+  navigator.geolocation.getCurrentPosition(function(p){
+    gpsBusy=false;btn.disabled=false;btn.textContent=oldTxt;
+    var lat=p.coords.latitude,lng=p.coords.longitude,acc=p.coords.accuracy;
+    clearGpsPin();
+    if(acc!=null&&isFinite(acc)&&acc>0)gpsCircle=L.circle([lat,lng],{radius:acc,color:"#ff6a00",weight:1,fillColor:"#ff6a00",fillOpacity:.12}).addTo(map);
+    gpsPin=L.marker([lat,lng],{icon:L.divIcon({className:"",html:'<div style="font-size:30px;line-height:1;text-align:center">📍</div>',iconSize:[34,34],iconAnchor:[17,32]}),interactive:false}).addTo(map);
+    map.setView([lat,lng],Math.max(map.getZoom(),18));
+    openGpsOptions(lat,lng,acc);
+  },function(err){
+    gpsBusy=false;btn.disabled=false;btn.textContent=oldTxt;
+    toast(gpsErrorMsg(err));
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+}
+document.getElementById("locateBtn").addEventListener("click",markMyLocation);
 
 /* ============ CAMADAS ============ */
 var groups={};
@@ -1957,7 +2024,7 @@ renderTree=function(){
    (extremos ligados e ponto do meio, ex.: cadeia POP→CEO→CTO) passam
    para a nova posição. Só cabos com o elemento em c.links; o resto do
    traçado não muda. Retorna os cabos afetados. */
-var cableLineById={},lastDragEndAt=0;
+var cableLineById={},lastDragEndAt=0,snapRing=null;
 function moveElementWithCables(e,newLat,newLng){
   var old=[e.lat,e.lng],affected=[];
   S.cables.forEach(function(c){
@@ -1971,6 +2038,59 @@ function moveElementWithCables(e,newLat,newLng){
   });
   e.lat=newLat;e.lng=newLng;
   return affected;
+}
+/* ---- encaixe em poste (snap) ----
+   Arrastar CTO/CEO/POP para perto de um poste encaixa na coordenada
+   exata dele e vincula (poleId); longe de poste, o arrasto é livre.
+   O raio acompanha o zoom (~36 px na tela, entre 8 e 60 m). */
+var SNAP_TYPES={cto:1,ceo:1,pop:1};
+function snapRadiusM(lat){
+  var z=(typeof map!=="undefined"&&map.getZoom)?map.getZoom():18;
+  var mpp=156543.03392*Math.cos(lat*Math.PI/180)/Math.pow(2,z);
+  return Math.max(8,Math.min(60,mpp*36));
+}
+function nearestPoste(lat,lng,excludeId){
+  var best=null,bestD=1e18;
+  els().forEach(function(p){
+    if(p.type!=="poste"||p.id===excludeId)return;
+    var d=haversine([lat,lng],[p.lat,p.lng]);
+    if(d<bestD){bestD=d;best=p}
+  });
+  return best?{poste:best,dist:bestD}:null;
+}
+function snapTargetFor(e,lat,lng){
+  if(!SNAP_TYPES[e.type])return null;
+  var n=nearestPoste(lat,lng,e.id);
+  return (n&&n.dist<=snapRadiusM(lat))?n.poste:null;
+}
+function showSnapRing(poste){
+  if(!poste){if(snapRing){map.removeLayer(snapRing);snapRing=null}return}
+  if(!snapRing)snapRing=L.circle([poste.lat,poste.lng],{radius:14,color:"#12a150",weight:3,fillColor:"#12a150",fillOpacity:.15,interactive:false}).addTo(map);
+  else snapRing.setLatLng([poste.lat,poste.lng]);
+}
+function moveElementToPoste(e,poste){
+  moveElementWithCables(e,poste.lat,poste.lng);
+  e.poleId=poste.id;
+  save();renderAll();
+  toast(e.name+" encaixada no poste "+poste.name+" — os cabos ligados foram junto.");
+}
+/* caixas vinculadas a um poste acompanham quando o poste é arrastado */
+/* círculo laranja de raio de atendimento da caixa: visível se ligado
+   nela (showRadius) ou para todas em Camadas (display.raio), salvo se
+   removido nela (hideRadius) */
+function radiusVisible(e){
+  return !!((S.display.raio&&!e.hideRadius)||e.showRadius);
+}
+function boxesOnPoste(poste){
+  return els().filter(function(x){return x.poleId===poste.id&&(x.type==="cto"||x.type==="ceo"||x.type==="pop")});
+}
+function dragBoxesWithPoste(poste,lat,lng){
+  boxesOnPoste(poste).forEach(function(b){
+    moveElementWithCables(b,lat,lng).forEach(function(c){
+      if(cableLineById[c.id])cableLineById[c.id].setLatLngs(c.points);
+    });
+    if(markerById[b.id])markerById[b.id].setLatLng([lat,lng]);
+  });
 }
 /* ---- renderização do mapa (versão completa) ---- */
 renderAll=function(){
@@ -1995,21 +2115,33 @@ renderAll=function(){
       if(connectCableId){connectCableTo(connectCableId,e);return}
       if(tool==="select")openElement(e.id);else if(tool==="cabo")addCablePoint(e.lat,e.lng,e.id,e.name);
     });
-    /* arrastar o elemento: os cabos ligados acompanham ao vivo */
+    /* arrastar o elemento: os cabos ligados acompanham ao vivo;
+       CTO/CEO/POP perto de um poste encaixa nele (snap) */
     var dragFrom=null;
     mk.on("dragstart",function(){dragFrom=[e.lat,e.lng]});
     mk.on("drag",function(){
       var ll=mk.getLatLng();
       if(tool!=="select"||connectCableId||moveTargetId){if(dragFrom)mk.setLatLng(dragFrom);return}
-      moveElementWithCables(e,ll.lat,ll.lng).forEach(function(c){
+      var poste=snapTargetFor(e,ll.lat,ll.lng);
+      showSnapRing(poste);
+      var tLat=poste?poste.lat:ll.lat,tLng=poste?poste.lng:ll.lng;
+      moveElementWithCables(e,tLat,tLng).forEach(function(c){
         if(cableLineById[c.id])cableLineById[c.id].setLatLngs(c.points);
       });
+      if(e.type==="poste")dragBoxesWithPoste(e,tLat,tLng);
     });
     mk.on("dragend",function(){
-      lastDragEndAt=Date.now();
-      if(tool!=="select"||connectCableId||moveTargetId){if(dragFrom){e.lat=dragFrom[0];e.lng=dragFrom[1]}renderAll();return}
+      lastDragEndAt=Date.now();showSnapRing(null);
+      if(tool!=="select"||connectCableId||moveTargetId){
+        if(dragFrom){moveElementWithCables(e,dragFrom[0],dragFrom[1]);if(e.type==="poste")dragBoxesWithPoste(e,dragFrom[0],dragFrom[1])}
+        renderAll();return;
+      }
       var ll=mk.getLatLng();
+      var poste=snapTargetFor(e,ll.lat,ll.lng);
+      if(poste){moveElementToPoste(e,poste);return}
       moveElementWithCables(e,ll.lat,ll.lng);
+      if(e.type==="poste")dragBoxesWithPoste(e,ll.lat,ll.lng);
+      if(SNAP_TYPES[e.type]&&e.poleId)e.poleId="";
       save();renderAll();
       if(dragFrom&&(dragFrom[0]!==e.lat||dragFrom[1]!==e.lng))toast(e.name+" movido — os cabos ligados foram junto.");
     });
@@ -2017,7 +2149,7 @@ renderAll=function(){
     mk.addTo(groups[m.group]);markerById[e.id]=mk;
     if(S.display.rotulos){var lbl=L.marker([e.lat,e.lng],{icon:L.divIcon({className:"",html:'<div class="lbl">'+esc(e.name)+"</div>",iconSize:null,iconAnchor:[-20,-14]}),interactive:false});lbl.addTo(groups[m.group])}
     var cov=proj().coverage||200;
-    if((S.display.raio||e.showRadius)&&(e.type==="cto"||e.type==="ceo"||e.type==="pop")){L.circle([e.lat,e.lng],{radius:cov,color:"#ff6a00",weight:1,fillColor:"#ff6a00",fillOpacity:.06}).addTo(groups[m.group])}
+    if(radiusVisible(e)&&(e.type==="cto"||e.type==="ceo"||e.type==="pop")){L.circle([e.lat,e.lng],{radius:cov,color:"#ff6a00",weight:1,fillColor:"#ff6a00",fillOpacity:.06}).addTo(groups[m.group])}
     if(S.display.demanda&&e.type==="cto"&&e.splitter){var total=parseInt(String(e.splitter).split(":")[1]||"0",10);var used=(e.ports||[]).filter(function(p){return p.clientId}).length;if(total&&used/total>=0.85){L.circle([e.lat,e.lng],{radius:60,color:"#e5484d",weight:2,fillOpacity:0}).addTo(groups[m.group])}}
   });
   cabs().forEach(function(c){
@@ -2150,7 +2282,16 @@ finishDraw=function(){
 map.on("click",function(ev){
   if(moveTargetId){
     var e=S.elements.find(function(x){return x.id===moveTargetId});
-    if(e){moveElementWithCables(e,ev.latlng.lat,ev.latlng.lng);save();renderAll();toast(e.name+" movido para o novo ponto — os cabos ligados foram junto.")}
+    if(e){
+      var poste=snapTargetFor(e,ev.latlng.lat,ev.latlng.lng);
+      if(poste)moveElementToPoste(e,poste);
+      else{
+        moveElementWithCables(e,ev.latlng.lat,ev.latlng.lng);
+        if(e.type==="poste")dragBoxesWithPoste(e,ev.latlng.lat,ev.latlng.lng);
+        if(SNAP_TYPES[e.type]&&e.poleId)e.poleId="";
+        save();renderAll();toast(e.name+" movido para o novo ponto — os cabos ligados foram junto.");
+      }
+    }
     moveTargetId=null;setTool("select");return;
   }
   if(tool==="regua"){rulerPts.push([ev.latlng.lat,ev.latlng.lng]);drawRuler();return}
@@ -2223,7 +2364,11 @@ function ctxElement(e,ev){
   if(e.type==="cto"||e.type==="ceo")items.push({id:"editar",label:"✎ Editar (diagrama)"},{id:"propriedades",label:"⚙ Propriedades"});
   else if(e.type==="pop")items.push({id:"editar",label:"✎ Editar POP"},{id:"propriedades",label:"⚙ Propriedades"});
   else items.push({id:"editar",label:"✎ Editar"},{id:"propriedades",label:"⚙ Propriedades"});
-  items.push({id:"mover",label:"✥ Mover"},{id:"raio",label:"◎ Mostrar raio"},"sep",{id:"excluir",label:"🗑 Excluir",dng:true});
+  items.push({id:"mover",label:"✥ Mover"});
+  if(e.type==="cto"||e.type==="ceo"||e.type==="pop")items.push({id:"moverposte",label:"Ψ Mover para um poste"});
+  if(e.type==="cto"||e.type==="ceo"||e.type==="pop")
+    items.push({id:"raio",label:radiusVisible(e)?"◎ Remover círculo (raio)":"◎ Mostrar círculo (raio)"});
+  items.push("sep",{id:"excluir",label:"🗑 Excluir",dng:true});
   openCtx(items,ev.originalEvent.clientX,ev.originalEvent.clientY);
 }
 function ctxCable(c,ev){
@@ -2236,7 +2381,24 @@ function ctxAction(id){
   if(id==="editar"&&e)openElement(e.id);
   else if(id==="propriedades"&&e){if(e.type==="cto"||e.type==="ceo")propsModal(e);else openElement(e.id)}
   else if(id==="mover"&&e){moveTargetId=e.id;hintHTML('Movendo <b>'+esc(e.name)+'</b> — Clique no mapa na nova posição <button class="hbtn" id="hCancel">ESC</button>');var cc=document.getElementById("hCancel");if(cc)cc.addEventListener("click",function(){moveTargetId=null;setTool("select")})}
-  else if(id==="raio"&&e){e.showRadius=!e.showRadius;save();renderAll();toast(e.showRadius?"Raio exibido em "+e.name:"Raio oculto em "+e.name)}
+  else if(id==="moverposte"&&e){
+    var postes=els().filter(function(p){return p.type==="poste"})
+      .map(function(p){return {p:p,d:haversine([e.lat,e.lng],[p.lat,p.lng])}})
+      .sort(function(a,b){return a.d-b.d});
+    if(!postes.length){toast("Nenhum poste neste projeto ainda. Marque um poste pelo GPS (📍) ou com a ferramenta Poste.");return}
+    openModal("Mover "+e.name+" para um poste",
+      '<div class="f"><label>Poste (do mais perto para o mais longe)</label><select id="m_poste">'+
+      postes.map(function(x){return '<option value="'+x.p.id+'">'+esc(x.p.name)+" — "+(x.d<1000?Math.round(x.d)+" m":(x.d/1000).toFixed(1).replace(".",",")+" km")+"</option>"}).join("")+
+      '</select></div><p class="note">A caixa encaixa no ponto exato do poste, fica vinculada a ele e os cabos ligados acompanham.</p>',
+      function(){
+        var poste=S.elements.find(function(p){return p.id===val("m_poste")});
+        if(poste){moveElementToPoste(e,poste);map.setView([poste.lat,poste.lng],Math.max(map.getZoom(),17))}
+      },"Mover para o poste");
+  }
+  else if(id==="raio"&&e){
+    if(radiusVisible(e)){e.showRadius=false;e.hideRadius=true;save();renderAll();toast("Círculo removido de "+e.name+".")}
+    else{e.showRadius=true;e.hideRadius=false;save();renderAll();toast("Círculo de raio exibido em "+e.name+".")}
+  }
   else if(id==="excluir"&&e)delElement(e.id);
   else if((id==="ceditar"||id==="cprops")&&c)openCable(c.id);
   else if(id==="cpend"&&c){addPendencia({servico:"Verificar cabo "+c.name,elementId:c.id});showView("pendencias")}
@@ -5760,6 +5922,9 @@ function openPostePanel(e,tab){
     '<div class="f"><label>Observações</label><textarea id="p_obs">'+esc(e.obs||"")+"</textarea></div>"+
     '<div class="kv"><span>Coordenadas</span><b>'+e.lat.toFixed(6)+", "+e.lng.toFixed(6)+'</b></div>'+
     '<div class="actions" style="margin-top:4px"><button class="btn small" id="p_copy">Copiar coordenadas</button></div>'+
+    '<h3 style="font-size:14px;margin:14px 0 6px">Caixa neste poste</h3>'+
+    '<p class="note">Coloca a caixa no ponto exato deste poste, já vinculada a ele.</p>'+
+    '<div class="actions" style="margin-top:4px"><button class="btn primary" data-addbox="cto" type="button">▣ Colocar CTO aqui</button><button class="btn" data-addbox="ceo" type="button">▤ Colocar CEO aqui</button></div>'+
     '<h3 style="font-size:14px;margin:14px 0 6px">Cabos Vinculados ('+linked.length+")</h3>"+
     (linked.length?linked.map(function(c){return '<div class="port"><span class="n" style="background:'+cableStyle(c).color+'">∿</span><span style="flex:1">'+esc(c.name)+" · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points))+"</span></div>"}).join(""):'<p class="note">Nenhum cabo ligado ou passando por este poste.</p>')+
     '<div class="actions"><button class="btn primary" id="p_apply">Aplicar</button><button class="btn danger" id="p_del">Excluir poste</button></div>';
@@ -5790,6 +5955,11 @@ function openPostePanel(e,tab){
     });
     document.getElementById("p_copy").addEventListener("click",function(){copyText(e.lat.toFixed(6)+", "+e.lng.toFixed(6),"Coordenadas copiadas!")});
     document.getElementById("p_del").addEventListener("click",function(){delElement(e.id)});
+    document.querySelectorAll("[data-addbox]").forEach(function(b){b.addEventListener("click",function(){
+      var type=b.dataset.addbox;closePanel();
+      var box=createElement(type,e.lat,e.lng);
+      if(box){box.poleId=e.id;save();toast(box.name+" colocada no poste "+e.name+".")}
+    })});
   }
   if(posteTab==="equip"){
     document.getElementById("q_add").addEventListener("click",function(){e.equipment.push({tipo:val("q_tipo"),nome:val("q_nome")||val("q_tipo"),qtd:val("q_qtd")||"1"});save();openPostePanel(e,"equip");toast("Equipamento adicionado.")});
