@@ -812,10 +812,45 @@ function cableStyle(c){
 var MAP_CABLE_COLORS={backbone:"#2563eb",dist:"#16a34a"};
 function cableMapStyle(c){
   var st=cableStyle(c);
+  /* Não implantado: cinza tracejado no mapa, qualquer que seja a cor
+     do cabo. É só aparência — c.color/customColor/ctype não mudam, e
+     ao voltar para Implantado a cor normal retorna sozinha. */
+  if(c.status==="nao"){st.color="#64748b";st.dashArray="8 6";return st}
   if(c.customColor)return st;
   var col=MAP_CABLE_COLORS[cableCat(c)];
   if(col)st.color=col;
   return st;
+}
+/* ---- correção dos FO importados do POP ROMA 2 Santa Maria ----
+   A importação KML entrou com todos os cabos em 24 FO, mas o nome traz
+   a capacidade real no começo: "6 FO - CTO 09...", "12 FO - CEO 01...",
+   "36 FO - CEO 01 - POP ROMA 2". Corrige SÓ nesse projeto, SÓ cabo
+   ainda em 24 FO com outro valor no nome, e uma única vez
+   (foFixedFromName): depois disso, nem a abertura nem a nuvem mexem
+   de novo — edição manual do Roma nunca é desfeita. Retorna quantos
+   cabos foram corrigidos. */
+function cableFoFromName(name){
+  var m=String(name||"").match(/^\s*(6|12|24|32|36|48)\s*FO\b/i);
+  return m?+m[1]:null;
+}
+function fixSantaMariaCableFo(state){
+  if(!state||!state.projects||!state.cables)return 0;
+  var projIds={};
+  state.projects.forEach(function(p){if(/santa\s+maria/i.test(p.name||""))projIds[p.id]=1});
+  if(!Object.keys(projIds).length)return 0;
+  var n=0;
+  state.cables.forEach(function(c){
+    if(!projIds[c.projectId]||c.foFixedFromName)return;
+    if(c.fibers!==24)return;
+    var fo=cableFoFromName(c.name);
+    if(!fo||fo===24)return;
+    c.fibers=fo;
+    var k="f"+fo;
+    if(CABLE_TYPES[k]){c.ctype=k;c.color=CABLE_TYPES[k].color}
+    c.foFixedFromName=true;
+    n++;
+  });
+  return n;
 }
 function cableLinksText(c){
   if(!c.links||!c.links.length)return "";
@@ -1342,7 +1377,7 @@ function openCable(id){
    '<div class="actions"><button class="btn primary" id="cbSave">Salvar</button><button class="btn danger" id="cbDel">Excluir cabo</button></div>');
   var ctSel=document.getElementById("cb_ctype");
   ctSel.addEventListener("change",function(){if(ctSel.value){var f=document.getElementById("cb_fibers");if(f)f.value=String(CABLE_TYPES[ctSel.value].fibers)}});
-  document.getElementById("cbSave").addEventListener("click",function(){var nm=val("cb_name")||c.name;if(cableNameTaken(nm,c.id)){var sug=cableSuggestName(nm);toast("⚠ Já existe um cabo com esse nome ("+nm+") — dois cabos com o mesmo nome confundem o vínculo no DIO e as fusões. Sugestão: "+sug+".");document.getElementById("cb_name").value=sug;return}c.name=nm;var k=val("cb_ctype");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}c.fibers=+val("cb_fibers");save();renderAll();closePanel();toast("Cabo salvo: "+c.name+" · "+cableTypeLabel(c))});
+  document.getElementById("cbSave").addEventListener("click",function(){var nm=val("cb_name")||c.name;if(cableNameTaken(nm,c.id)){var sug=cableSuggestName(nm);toast("⚠ Já existe um cabo com esse nome ("+nm+") — dois cabos com o mesmo nome confundem o vínculo no DIO e as fusões. Sugestão: "+sug+".");document.getElementById("cb_name").value=sug;return}c.name=nm;var k=val("cb_ctype");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}c.fibers=+val("cb_fibers");c.foFixedFromName=true;save();renderAll();closePanel();toast("Cabo salvo: "+c.name+" · "+cableTypeLabel(c))});
   document.getElementById("cbDel").addEventListener("click",function(){markDeleted(id);S.cables=S.cables.filter(function(x){return x.id!==id});save();renderAll();closePanel();toast("Cabo excluído.")});
 }
 function unifilarSVG(e,standard){
@@ -1737,7 +1772,7 @@ function importKMLText(text){
     var poly=pmEl.querySelector("Polygon coordinates");
     function parseCoords(el){return el.textContent.trim().split(/\s+/).map(function(pair){var a=pair.split(",");return [+a[1],+a[0]]}).filter(function(p){return !isNaN(p[0])&&!isNaN(p[1])})}
     if(point){var c=parseCoords(point)[0];if(c){var type=/cto/i.test(name)?"cto":/pop/i.test(name)?"pop":/poste/i.test(name)?"poste":/ceo/i.test(name)?"ceo":"poste";var r=uniqueImportName(name,function(n){return elementNameTaken(n)});if(r.renamed)renamed++;var e={id:uid(),projectId:S.active,type:type,name:r.name,lat:c[0],lng:c[1],online:true,obs:"Importado de KMZ/KML"};if(type==="cto"){e.splitter="1:16";e.ports=[];e.fusions=[];syncPorts(e)}S.elements.push(e);added++}}
-    else if(line){var pts=parseCoords(line);if(pts.length>1){var rc=uniqueImportName(name,function(n){return cableNameTaken(n)});if(rc.renamed)renamed++;S.cables.push({id:uid(),projectId:S.active,name:rc.name,fibers:24,ctype:"ASU aéreo",color:"#2563eb",points:pts});added++}}
+    else if(line){var pts=parseCoords(line);if(pts.length>1){var rc=uniqueImportName(name,function(n){return cableNameTaken(n)});if(rc.renamed)renamed++;var foImp=cableFoFromName(name);var kImp=foImp&&CABLE_TYPES["f"+foImp]?"f"+foImp:null;S.cables.push({id:uid(),projectId:S.active,name:rc.name,fibers:foImp||24,ctype:kImp||"ASU aéreo",color:kImp?CABLE_TYPES[kImp].color:"#2563eb",points:pts,foFixedFromName:!!foImp});added++}}
     else if(poly){var pp=parseCoords(poly);if(pp.length>2){S.areas.push({id:uid(),projectId:S.active,name:name,bairro:"",points:pp});added++}}
   });
   return {added:added,renamed:renamed};
@@ -1883,6 +1918,7 @@ document.getElementById("menuBtn").addEventListener("click",function(){document.
 document.getElementById("sideClose").addEventListener("click",function(){document.getElementById("sidebar").classList.remove("open")});
 document.addEventListener("click",function(e){if(window.innerWidth>860)return;var sb=document.getElementById("sidebar");if(!sb||!sb.classList.contains("open"))return;if(sb.contains(e.target))return;var mb=document.getElementById("menuBtn");if(mb&&(mb===e.target||mb.contains(e.target)))return;sb.classList.remove("open")});
 document.getElementById("layersBtn").addEventListener("click",function(){var p=document.getElementById("layers");var vis=!p.classList.contains("hidden")&&(window.innerWidth>860||p.classList.contains("open"));setLayersOpen(!vis)});
+if(fixSantaMariaCableFo(S))save();
 buildLayerPanel();
 applyLayers();
 renderAll();
@@ -1965,7 +2001,7 @@ buildLayerPanel=function(){
   html+='<div id="exp-cx" style="display:none">'+row("cto","▣","CTO","sub")+row("ceo","▤","CEO","sub")+"</div>";
   html+=row("pops","⌂","POPs")+row("postes","Ψ","Postes")+row("subt","▨","Caixas subt.")+row("condominios","▦","Condomínios")+row("torres","🗼","Torres")+row("dutos","◎","Dutos");
   html+='<div class="lrow"><span class="ic">∿</span><span>Cabos</span><button class="exp" data-exp="cb" aria-label="Expandir tipos de cabo">▾</button>'+sw("cabos")+"</div>";
-  html+='<div id="exp-cb" style="display:none">'+row("cabBB","∿","Backbone","sub")+row("cabDist","∿","Distribuição","sub")+row("cabDrop","∿","Drop","sub")+"</div>";
+  html+='<div id="exp-cb" style="display:none">'+row("cabBB","∿","Backbone","sub")+row("cabDist","∿","Distribuição","sub")+row("cabDrop","∿","Drop","sub")+'<div class="lrow sub"><span class="ic" style="color:#64748b">┄</span><span>Não implantado (cinza tracejado)</span></div>'+"</div>";
   html+=row("clientes","👤","Clientes")+row("areas","⬡","Áreas")+row("reservas","◉","Reservas Técnicas")+row("aneel","⚡","Rede elétrica (ANEEL)");
   document.getElementById("layerRows").innerHTML=html;
   document.getElementById("displayRows").innerHTML=DISPLAY_DEFS.map(function(d){return switchRow(d[0],d[2],d[1],"display")}).join("");
@@ -2159,7 +2195,7 @@ renderAll=function(){
     if(cat==="dist"&&!S.layers.cabDist)return;
     if(cat==="drop"&&!S.layers.cabDrop)return;
     var st=cableMapStyle(c);
-    if(c.customColor)st.color=c.customColor;
+    if(c.customColor&&c.status!=="nao")st.color=c.customColor;
     if(c.thickness)st.weight=c.thickness;
     var line=L.polyline(c.points,{color:st.color,weight:st.weight,dashArray:st.dashArray});
     line.on("click",function(ev){
@@ -2167,7 +2203,7 @@ renderAll=function(){
       if(tool==="select")openCable(c.id);
     });
     line.on("contextmenu",function(ev){if(ev.originalEvent)ev.originalEvent.preventDefault();ctxCable(c,ev)});
-    line.bindTooltip(esc(c.name)+" · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points)),{sticky:true});
+    line.bindTooltip(esc(c.name)+" · "+esc(cableTypeLabel(c))+" · "+fmtM(cableLen(c.points))+(c.status==="nao"?" · Não implantado":""),{sticky:true});
     line.addTo(groups.cabos);cableLineById[c.id]=line;
   });
   ars().forEach(function(a){
@@ -5864,7 +5900,7 @@ openCable=function(id){
     if(cableNameTaken(nm,c.id)){var sug=cableSuggestName(nm);toast("⚠ Já existe um cabo com esse nome ("+nm+") — dois cabos com o mesmo nome confundem o vínculo no DIO e as fusões. Sugestão: "+sug+".");document.getElementById("cb_name").value=sug;return}
     c.name=nm;
     var k=val("cb_model");if(k){c.ctype=k;c.color=CABLE_TYPES[k].color}
-    c.status=val("cb_status");c.fibers=+val("cb_fibers");c.subaquatico=document.getElementById("cb_sub").checked;c.obs=val("cb_obs");
+    c.status=val("cb_status");c.fibers=+val("cb_fibers");c.foFixedFromName=true;c.subaquatico=document.getElementById("cb_sub").checked;c.obs=val("cb_obs");
     if(document.getElementById("cb_custom").checked){c.customColor=val("cb_color");c.thickness=+val("cb_thick")||undefined}else{c.customColor="";c.thickness=0}
     c.fiberLinks=c.fiberLinks||[];while(c.fiberLinks.length<c.fibers)c.fiberLinks.push({conn:"",comment:""});
     document.querySelectorAll("[data-fconn]").forEach(function(sel){c.fiberLinks[+sel.dataset.fconn].conn=sel.value});
@@ -7154,6 +7190,10 @@ function applyCloudData(data){
     if(_local.active&&d.projects.some(function(p){return p.id===_local.active}))d.active=_local.active;
   }
   if(_preserved)cloudDirty=true;
+  /* FO dos cabos importados do Santa Maria: corrige também o que veio
+     da nuvem e marca para enviar de volta (sem loop: já corrigido,
+     com a flag, não muda mais). */
+  if(typeof fixSantaMariaCableFo==="function"&&fixSantaMariaCableFo(d))cloudDirty=true;
   window.S=d;
   _origSave();
   /* Editor aberto durante o download: a referência antiga (edE/popE)
